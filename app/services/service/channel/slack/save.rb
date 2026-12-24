@@ -25,6 +25,7 @@ class Service::Channel::Slack::Save < Service::Base
       help_channel_name:  help_channel_name,
       tickets_channel_id: params[:tickets_channel_id].presence,
       team_channel_id:    params[:team_channel_id].presence,
+      group_channel_ids:,
       bot:,
     }
     channel.save!
@@ -42,10 +43,20 @@ class Service::Channel::Slack::Save < Service::Base
 
     raise Exceptions::UnprocessableContent, __("The required parameter 'group_id' is invalid.") if !Group.exists?(id: params[:group_id])
 
-    %i[help_channel_id tickets_channel_id team_channel_id].each do |name|
-      next if params[name].blank? || params[name].match?(CHANNEL_ID_PATTERN)
+    channel_ids = params.values_at(:help_channel_id, :tickets_channel_id, :team_channel_id) + group_channel_ids.values
+    return if channel_ids.all? { |id| id.blank? || id.match?(CHANNEL_ID_PATTERN) }
 
-      raise Exceptions::UnprocessableContent, __('A Slack channel ID starts with a C and is shown at the bottom of the channel details.')
+    raise Exceptions::UnprocessableContent, __('A Slack channel ID starts with a C and is shown at the bottom of the channel details.')
+  end
+
+  # Group IDs as strings, like they come from the form and as JSON keeps them.
+  def group_channel_ids
+    @group_channel_ids ||= begin
+      given = params[:group_channel_ids].respond_to?(:to_h) ? params[:group_channel_ids].to_h : {}
+
+      given
+        .to_h { |group_id, channel_id| [group_id.to_s, channel_id.to_s.strip] }
+        .select { |group_id, channel_id| channel_id.present? && Group.exists?(id: group_id) }
     end
   end
 

@@ -51,6 +51,19 @@ RSpec.describe 'Slack channel admin API endpoints', authenticated_as: :user, typ
     expect(json_response['error']).to include('Slack channel ID')
   end
 
+  it 'keeps a channel for each group, and forgets empty ones and groups that do not exist' do
+    safety = create(:group, name: 'Safety')
+    post path, params: params.merge(group_channel_ids: { safety.id.to_s => ' C0000SAFE1 ', group.id.to_s => '', '999999' => 'C0000GONE1' }), as: :json
+
+    expect(created_channel.options[:group_channel_ids]).to eq(safety.id.to_s => 'C0000SAFE1')
+  end
+
+  it 'refuses a group channel that is not a channel ID' do
+    post path, params: params.merge(group_channel_ids: { group.id.to_s => '#safety' }), as: :json
+
+    expect(json_response['error']).to include('Slack channel ID')
+  end
+
   it 'refuses a bot that is set up already' do
     2.times { post path, params:, as: :json }
 

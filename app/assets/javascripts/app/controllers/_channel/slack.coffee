@@ -92,6 +92,7 @@ class SlackChannelModal extends App.ControllerModal
   content: =>
     content = $(App.view('slack/channel')(
       options: @channel?.options || {}
+      groups:  _.sortBy((group for group in App.Group.all() when group.active), (group) -> group.displayName())
     ))
     content.find('.js-messagesGroup').replaceWith App.UiElement.tree_select.render(
       name:       'group_id'

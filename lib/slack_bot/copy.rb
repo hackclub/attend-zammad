@@ -60,6 +60,10 @@ module SlackBot::Copy
     "It looks like this post is a bit old! If you still need help, #{ask_again(conversation)}"
   end
 
+  def group_announcement(group_name, moved:)
+    "#{moved ? 'Ticket moved to' : 'New ticket in'} #{SlackBot::Mrkdwn.escape(group_name)}"
+  end
+
   def ask_again(conversation)
     return "just send me another message and someone'll be happy to help you out!" if conversation.direct?
 

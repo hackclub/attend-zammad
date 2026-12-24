@@ -22,6 +22,7 @@ class Ticket < ApplicationModel
   include Ticket::SetsCloseTime
   include Ticket::SetsOnlineNotificationSeen
   include Ticket::SyncsStateToSlack
+  include Ticket::AnnouncesToSlackGroupChannel
   include Ticket::TouchesAssociations
   include Ticket::TriggersSubscriptions
   include Ticket::ChecksReopenAfterCertainTime
