@@ -19,8 +19,10 @@ import CommonLoader from '#desktop/components/CommonLoader/CommonLoader.vue'
 import type { MenuItem } from '#desktop/components/CommonPopoverMenu/types.ts'
 import LayoutContent from '#desktop/components/layout/LayoutContent.vue'
 import { SidebarName } from '#desktop/components/layout/types.ts'
+import { useObjectReferenceShortcut } from '#desktop/composables/useObjectReferenceShortcut.ts'
 import { useScrollPosition } from '#desktop/composables/useScrollPosition.ts'
 import { useKnowledgeBaseAnswerDelete } from '#desktop/entities/knowledge-base/composables/useKnowledgeBaseAnswerDelete.ts'
+import { knowledgeBaseAnswerRoute } from '#desktop/entities/knowledge-base/utils/routeLocation.ts'
 
 import KnowledgeBaseAnswerAttachments from '../components/KnowledgeBaseAnswer/KnowledgeBaseAnswerAttachments.vue'
 import KnowledgeBaseAnswerContent from '../components/KnowledgeBaseAnswer/KnowledgeBaseAnswerContent.vue'
@@ -47,7 +49,7 @@ const answerId = computed(() =>
     : undefined,
 )
 
-const { answer, loading } = useKnowledgeBaseAnswer({
+const { answer, cachedHeader, headerLoading, loading } = useKnowledgeBaseAnswer({
   answerId,
   locale: toRef(props, 'localeCode'),
 })
@@ -67,6 +69,14 @@ useOnlineNotificationSeen(answerTranslation)
 
 const route = useRoute()
 const router = useRouter()
+
+useObjectReferenceShortcut(() => ({
+  title: answer.value?.translation?.title,
+  path:
+    answer.value &&
+    props.localeCode &&
+    router.resolve(knowledgeBaseAnswerRoute(props.localeCode, answer.value.id)).fullPath,
+}))
 
 const { localeData } = storeToRefs(useLocaleStore())
 
@@ -111,7 +121,6 @@ const actions = computed<MenuItem[]>(() => {
       key: 'delete-answer',
       label: __('Delete answer'),
       icon: 'trash3',
-      variant: 'danger',
       separatorTop: true,
       // Deleting the page being read, so it hands over where to go instead.
       onClick: () =>
@@ -170,10 +179,14 @@ watch(
     >
       <CommonIndicator v-model="isReachingTop" class="translate-y-1" />
 
+      <!-- `headerLoading`, not the page's `loading`: everything the header shows is in the cache
+           the moment an answer is opened from a listing, so it appears at once while the body
+           below still skeletons - the same split the browse view makes. -->
       <KnowledgeBaseAnswerTopBarHeader
         :content-container-element="contentContainerElement"
         :answer="answer"
-        :loading="loading"
+        :cached-header="cachedHeader"
+        :loading="headerLoading"
       />
 
       <!-- Similar to the column of the ticket article list (ArticleList.vue), so an

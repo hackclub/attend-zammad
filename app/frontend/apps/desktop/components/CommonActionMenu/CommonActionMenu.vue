@@ -5,6 +5,7 @@ import { computed, toRefs } from 'vue'
 import { useRouter } from 'vue-router'
 
 import type { Sizes } from '#shared/components/CommonIcon/types.ts'
+import { useKeyboardShortcutHint } from '#shared/composables/useKeyboardShortcut/useKeyboardShortcutHint.ts'
 import type { ObjectLike } from '#shared/types/utils.ts'
 import getUuid from '#shared/utils/getUuid.ts'
 
@@ -57,6 +58,10 @@ const { filteredMenuItems, singleMenuItemPresent, singleMenuItem } = usePopoverM
 const instanceId = getUuid()
 const menuId = computed(() => `popover-${instanceId}`)
 
+const { attribute: singleActionKeyboardShortcutAttribute } = useKeyboardShortcutHint(
+  () => singleMenuItem.value?.keyboardShortcut,
+)
+
 const singleActionAriaLabel = computed(() => {
   if (typeof singleMenuItem.value?.ariaLabel === 'function') {
     return singleMenuItem.value.ariaLabel(props.entity)
@@ -70,10 +75,10 @@ const buttonVariantClassExtension = computed(() => {
   const hoverClass = 'dark:hover:border-blue-700! hover:border-blue-800!'
 
   if (props.defaultButtonVariant === 'neutral-dark')
-    return `${outlineClass} border! border-neutral-100! bg-neutral-50! hover:bg-white! hover:dark:bg-gray-500! text-gray-100! dark:border-gray-900! dark:bg-gray-500! dark:text-neutral-400! ${hoverClass}`
+    return `${outlineClass} border! border-neutral-100! bg-neutral-50! hover:bg-white! hover:dark:bg-gray-500! text-normal! dark:border-gray-900! dark:bg-gray-500! ${hoverClass}`
 
   if (props.defaultButtonVariant === 'neutral-light')
-    return `${outlineClass} border! border-neutral-100! bg-blue-100! text-gray-100! dark:border-gray-900! dark:bg-stone-500! dark:text-neutral-400! ${hoverClass}`
+    return `${outlineClass} border! border-neutral-100! bg-blue-100! text-normal! dark:border-gray-900! dark:bg-stone-500! ${hoverClass}`
 
   return ''
 })
@@ -87,7 +92,7 @@ const singleActionMode = computed(() => {
 const variantClasses = computed(() => {
   if (singleMenuItem.value?.variant === 'secondary') return 'text-blue-800!'
   if (singleMenuItem.value?.variant === 'danger') return 'text-red-500!'
-  return 'text-stone-200! dark:text-neutral-500!'
+  return 'text-muted!'
 })
 
 const router = useRouter()
@@ -101,6 +106,7 @@ const router = useRouter()
         v-tooltip="$t(singleActionAriaLabel)"
         class="flex focus-visible-app-default"
         :aria-label="$t(singleActionAriaLabel)"
+        :aria-keyshortcuts="singleActionKeyboardShortcutAttribute"
         :disabled="disabled"
         :link="singleMenuItem.link"
       >
@@ -119,6 +125,7 @@ const router = useRouter()
         :size="buttonSize"
         :disabled="disabled"
         :aria-label="$t(singleActionAriaLabel)"
+        :aria-keyshortcuts="singleActionKeyboardShortcutAttribute"
         :icon="singleMenuItem?.icon"
         :icon-class="singleMenuItem?.iconClass"
         @click="singleMenuItem?.onClick?.(props.entity as ObjectLike, router)"

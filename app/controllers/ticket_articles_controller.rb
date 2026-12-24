@@ -14,7 +14,7 @@ class TicketArticlesController < ApplicationController
 
   # GET /articles/1
   def show
-    article = Ticket::Article.find(params[:id])
+    article = Ticket::Article.find(params.expect(:id))
     authorize!(article)
 
     if response_expand?
@@ -34,7 +34,7 @@ class TicketArticlesController < ApplicationController
 
   # GET /ticket_articles/by_ticket/1
   def index_by_ticket
-    ticket = Ticket.find(params[:id])
+    ticket = Ticket.find(params.expect(:id))
     authorize!(ticket, :show?)
 
     articles = []
@@ -77,7 +77,7 @@ class TicketArticlesController < ApplicationController
 
   # POST /articles
   def create
-    ticket = Ticket.find(params[:ticket_id])
+    ticket = Ticket.find(params.expect(:ticket_id))
     authorize!(ticket, :follow_up?)
     article = article_create(ticket, params)
 
@@ -88,7 +88,7 @@ class TicketArticlesController < ApplicationController
     end
 
     if response_full?
-      full = Ticket::Article.full(params[:id])
+      full = Ticket::Article.full(article.id)
       render json: full, status: :created
       return
     end
@@ -98,7 +98,7 @@ class TicketArticlesController < ApplicationController
 
   # PUT /articles/1
   def update
-    article = Ticket::Article.find(params[:id])
+    article = Ticket::Article.find(params.expect(:id))
     authorize!(article)
 
     clean_params = {}
@@ -143,7 +143,7 @@ class TicketArticlesController < ApplicationController
 
   # DELETE /api/v1/ticket_articles/:id
   def destroy
-    article = Ticket::Article.find(params[:id])
+    article = Ticket::Article.find(params.expect(:id))
     authorize!(article)
     article.destroy!
     render json: {}, status: :ok
@@ -151,7 +151,7 @@ class TicketArticlesController < ApplicationController
 
   # POST /ticket_attachment_upload_clone_by_article
   def ticket_attachment_upload_clone_by_article
-    article = Ticket::Article.find(params[:article_id])
+    article = Ticket::Article.find(params.expect(:article_id))
     authorize!(article.ticket, :show?)
     authorize!(article, :show?)
 
@@ -162,10 +162,10 @@ class TicketArticlesController < ApplicationController
 
   # GET /ticket_attachment/:ticket_id/:article_id/:id
   def attachment
-    ticket = Ticket.lookup(id: params[:ticket_id])
+    ticket = Ticket.find(params.expect(:ticket_id))
     authorize!(ticket, :show?)
 
-    article = Ticket::Article.find(params[:article_id])
+    article = Ticket::Article.find(params.expect(:article_id))
     if ticket.id != article.ticket_id
 
       # check if requested ticket got merged
@@ -191,18 +191,12 @@ class TicketArticlesController < ApplicationController
     # preview calendar attachments
     return render_calendar_preview if params[:view] == 'preview' && params[:type] == 'calendar'
 
-    content = download_file.content(params[:view])
-    send_data(
-      content,
-      filename:    download_file.filename,
-      type:        download_file.content_type,
-      disposition: download_file.disposition
-    )
+    send_download_file(params[:view])
   end
 
   # GET /ticket_article_plain/1
   def article_plain
-    article = Ticket::Article.find(params[:id])
+    article = Ticket::Article.find(params.expect(:id))
     authorize!(article, :show?)
 
     file = article.as_raw
@@ -211,8 +205,8 @@ class TicketArticlesController < ApplicationController
       raise ActiveRecord::RecordNotFound, __('This article does not have a raw copy available.')
     end
 
-    send_data(
-      file.content,
+    send_store_file(
+      file.store_file,
       filename:    file.filename,
       type:        'message/rfc822',
       disposition: 'inline'
@@ -256,7 +250,7 @@ class TicketArticlesController < ApplicationController
 
     string = params[:data]
     if string.blank? && params[:file].present?
-      string = params[:file].read.force_encoding('utf-8')
+      string = params.expect(:file).read.force_encoding('utf-8')
     end
     raise Exceptions::UnprocessableContent, __('No source data submitted!') if string.blank?
 
@@ -271,7 +265,7 @@ class TicketArticlesController < ApplicationController
   end
 
   def retry_security_process
-    article = Ticket::Article.find(params[:id])
+    article = Ticket::Article.find(params.expect(:id))
     authorize!(article, :update?)
 
     result = SecureMailing.retry(article)
@@ -280,7 +274,7 @@ class TicketArticlesController < ApplicationController
   end
 
   def retry_whatsapp_attachment_download
-    article = Ticket::Article.find(params[:id])
+    article = Ticket::Article.find(params.expect(:id))
     authorize!(article, :update?)
 
     retry_media = Whatsapp::Retry::Media.new(article:)

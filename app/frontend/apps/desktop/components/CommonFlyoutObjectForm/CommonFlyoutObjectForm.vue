@@ -2,7 +2,7 @@
 
 <script setup lang="ts">
 import { merge } from 'lodash-es'
-import { computed } from 'vue'
+import { computed, useTemplateRef } from 'vue'
 
 import Form from '#shared/components/Form/Form.vue'
 import type {
@@ -12,23 +12,24 @@ import type {
   FormSubmitData,
 } from '#shared/components/Form/types.ts'
 import { useForm } from '#shared/components/Form/useForm.ts'
-import { useObjectAttributeFormData } from '#shared/entities/object-attributes/composables/useObjectAttributeFormData.ts'
-import { useObjectAttributes } from '#shared/entities/object-attributes/composables/useObjectAttributes.ts'
-import { flattenObjectAttributeValues } from '#shared/entities/object-attributes/utils.ts'
-import type { EnumFormUpdaterId, EnumObjectManagerObjects } from '#shared/graphql/types.ts'
+import { useEntityAttributeFormData } from '#shared/entities/core/attributes/composables/useEntityAttributeFormData.ts'
+import { useEntityAttributes } from '#shared/entities/core/attributes/composables/useEntityAttributes.ts'
+import { isObjectManagerEntity } from '#shared/entities/core/attributes/stores/entityAttributes.ts'
+import { flattenObjectAttributeValues } from '#shared/entities/core/attributes/utils.ts'
+import type { EntityName } from '#shared/entities/useEntity.ts'
+import type { EnumFormUpdaterId } from '#shared/graphql/types.ts'
 import { MutationHandler } from '#shared/server/apollo/handler/index.ts'
 import type { OperationMutationFunction } from '#shared/types/server/apollo/handler.ts'
 import type { ObjectLike } from '#shared/types/utils.ts'
 import getUuid from '#shared/utils/getUuid.ts'
 
 import CommonFlyout from '#desktop/components/CommonFlyout/CommonFlyout.vue'
-import { closeFlyout } from '#desktop/components/CommonFlyout/useFlyout.ts'
 
 import type { ActionFooterOptions } from '../CommonFlyout/types'
 
 export interface Props {
   name: string
-  type: EnumObjectManagerObjects
+  type: EntityName
   errorNotificationMessage?: string
   mutation: OperationMutationFunction
   schema: FormSchemaNode[]
@@ -37,6 +38,7 @@ export interface Props {
   object?: ObjectLike
   title?: string
   icon?: string
+  replacement?: boolean
   footerActionOptions?: ActionFooterOptions
 }
 
@@ -62,6 +64,8 @@ const updateMutation = new MutationHandler(props.mutation({}), {
 
 const { form } = useForm()
 
+const flyout = useTemplateRef('flyout')
+
 // Generate a unique form ID to prevent state sharing between multiple flyout instances
 // Formkit relies on it to manage form state internally and not reuse the same form in memory
 const formNodeId = computed(() => `${props.name}-${getUuid()}`)
@@ -73,7 +77,7 @@ const initialFlatObject = {
   ...objectAttributes,
 }
 
-const { attributesLookup: objectAttributesLookup } = useObjectAttributes(props.type)
+const { attributesLookup: entityAttributesLookup } = useEntityAttributes(props.type)
 
 const changedFormField = (
   fieldName: string,
@@ -85,19 +89,21 @@ const changedFormField = (
 
 const saveObject = async (formData: FormSubmitData) => {
   const { internalObjectAttributeValues, additionalObjectAttributeValues } =
-    useObjectAttributeFormData(props.type, objectAttributesLookup.value, formData)
+    useEntityAttributeFormData(props.type, entityAttributesLookup.value, formData)
 
   const result = await updateMutation.send({
     ...(props.object?.id && { id: props.object.id }),
     input: {
       ...internalObjectAttributeValues,
-      objectAttributeValues: additionalObjectAttributeValues,
+      ...(isObjectManagerEntity(props.type) && {
+        objectAttributeValues: additionalObjectAttributeValues,
+      }),
     },
   })
 
   if (result) {
     emit('success', result)
-    await closeFlyout(props.name)
+    await flyout.value?.dismiss()
   } else {
     emit('error')
   }
@@ -106,6 +112,8 @@ const saveObject = async (formData: FormSubmitData) => {
 
 <template>
   <CommonFlyout
+    ref="flyout"
+    :replacement="replacement"
     :name="name"
     :header-title="title"
     :header-icon="icon"
@@ -119,7 +127,7 @@ const saveObject = async (formData: FormSubmitData) => {
       ref="form"
       class="pt-4 pb-6"
       should-autofocus
-      use-object-attributes
+      use-entity-attributes
       :schema="schema"
       :initial-entity-object="initialFlatObject"
       :change-fields="formChangeFields"

@@ -116,12 +116,12 @@ class TicketPolicy < ApplicationPolicy
     return false if record.organization_id.blank?
     return false if user.organization_id.blank?
     return false if !user.organization_id?(record.organization_id)
-    return false if !record.organization.shared?
+    return false if Organization.ticket_sharing_organization_ids(user).exclude?(record.organization_id)
 
     customer_field_scope
   end
 
   def customer_field_scope
-    @customer_field_scope ||= ApplicationPolicy::FieldScope.new(deny: %i[ai_agent_running ai_summary_enabled time_unit time_units_per_type accounted_time_type checklist referencing_checklist_tickets ai_stored_results])
+    @customer_field_scope ||= ApplicationPolicy::FieldScope.new(deny: %i[ai_agent_running ai_summary_enabled ai_stored_summary first_article last_article time_unit time_units_per_type accounted_time_type checklist referencing_checklist_tickets ai_stored_results])
   end
 end

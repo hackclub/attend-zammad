@@ -13,8 +13,10 @@ import CommonInputSearch from '#desktop/components/CommonInputSearch/CommonInput
 import CommonPopover from '#desktop/components/CommonPopover/CommonPopover.vue'
 import { usePopover } from '#desktop/components/CommonPopover/usePopover.ts'
 import CommonSelectItem from '#desktop/components/CommonSelect/CommonSelectItem.vue'
+import { useTicketInformation } from '#desktop/pages/ticket/composables/useTicketInformation.ts'
 
 const store = useArticleTranslationStore()
+const { articleTranslation } = useTicketInformation()
 
 // A11y - Ids are required to link the popover and the language list to their labels.
 const targetId = getUuid()
@@ -67,30 +69,33 @@ const select = (option: SelectOption) => {
 </script>
 
 <template>
-  <div class="flex" data-test-id="article-translation-target-menu">
+  <div data-test-id="article-translation-target-menu">
     <CommonButton
       :id="targetId"
       ref="popoverTarget"
-      v-tooltip="$t('Translation to %s', currentName)"
+      v-tooltip="
+        store.isAutoEnabled
+          ? $t('All articles translated to %s', currentName)
+          : $t('Translation to %s', currentName)
+      "
       variant="tertiary-light"
       size="small"
-      class="h-7! px-2! -outline-offset-1!"
-      :class="{ 'outline-1! outline-blue-800!': isOpen }"
+      class="h-full! px-1! py-0! -outline-offset-1!"
+      :class="{
+        'outline-1! outline-blue-800!': isOpen,
+      }"
       prefix-icon="translate"
+      :icon-class="store.isAutoEnabled ? 'text-blue-800!' : undefined"
       :aria-expanded="isOpen"
+      :aria-busy="articleTranslation.isTranslating.value"
       @click="toggle(true)"
     >
       <span
-        class="inline-flex items-center gap-1 text-xs whitespace-nowrap text-black dark:text-white"
+        class="inline-flex items-center gap-1 text-xs whitespace-nowrap text-contrast"
         aria-hidden="true"
       >
         {{ localeCode }}
-        <CommonIcon
-          class="text-stone-200 dark:text-neutral-500"
-          decorative
-          size="xs"
-          name="chevron-down"
-        />
+        <CommonIcon class="text-muted" decorative size="xs" name="chevron-down" />
       </span>
     </CommonButton>
   </div>
@@ -101,13 +106,24 @@ const select = (option: SelectOption) => {
     orientation="autoVertical"
     placement="arrowEnd"
   >
-    <div class="flex w-72 flex-col overflow-clip rounded-b-xl">
-      <!-- The switch for translating the whole ticket comes with the automatic translation. -->
+    <div class="flex w-72 flex-col overflow-clip rounded-b-[11px]">
+      <FormKit
+        v-if="store.isAutoAvailable"
+        type="toggle"
+        size="small"
+        data-test-id="translate-all-articles"
+        :model-value="store.isAutoEnabled"
+        :label="__('Translate all articles')"
+        :variants="{ true: __('yes'), false: __('no') }"
+        wrapper-class="gap-2 flex border-b border-neutral-100 px-2.5 py-2.5 dark:border-gray-900"
+        label-class="text-xs"
+        @update:model-value="store.setAutoEnabled($event as boolean)"
+      />
 
       <div class="flex flex-col gap-1.5 px-2.5 pt-2.5 pb-2">
         <CommonLabel
           :id="languageHeadingId"
-          class="cursor-default text-stone-200! dark:text-neutral-500!"
+          class="cursor-default text-muted!"
           size="small"
           role="heading"
           aria-level="2"
@@ -136,7 +152,7 @@ const select = (option: SelectOption) => {
           :option="option"
           :selected="option.value === currentLocale"
           no-label-translate
-          class="last:rounded-b-xl!"
+          class="last:rounded-b-[11px]!"
           @select="select"
         />
 

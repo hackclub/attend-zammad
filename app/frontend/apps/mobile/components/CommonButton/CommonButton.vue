@@ -61,7 +61,7 @@ const iconSizeClass = computed(() => {
     :type="type"
     :form="form"
     :disabled="disabled"
-    class="inline-flex flex-shrink-0 flex-nowrap items-center justify-center gap-x-1 border-0"
+    class="inline-flex shrink-0 flex-nowrap items-center justify-center gap-x-1 border-0"
     :class="[
       ...transparentBackgroundClasses,
       ...variantClasses,
@@ -82,9 +82,7 @@ const iconSizeClass = computed(() => {
     />
 
     <CommonIcon v-if="icon" class="shrink-0" :size="iconSizeClass" decorative :name="icon" />
-    <span v-else class="truncate"
-      ><slot>{{ $t(startCase(variant)) }}</slot></span
-    >
+    <span v-else class="truncate"><slot>{{ $t(startCase(variant)) }}</slot></span>
 
     <CommonIcon
       v-if="suffixIcon"

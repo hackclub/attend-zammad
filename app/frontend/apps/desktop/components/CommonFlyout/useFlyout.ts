@@ -16,11 +16,14 @@ import { getCurrentApp } from '#desktop/currentApp.ts'
 
 const OVERLAY_CONTAINER_TYPE = 'flyout'
 
+// fallow-ignore-next-line unused-export -- Kept for upcoming overlay features.
 export const getOpenedFlyouts = () => getOpenedOverlayContainers(OVERLAY_CONTAINER_TYPE)
 
+// fallow-ignore-next-line unused-export -- Kept for upcoming overlay features.
 export const isFlyoutOpened = (name?: string) =>
   isOverlayContainerOpened(OVERLAY_CONTAINER_TYPE, name)
 
+// fallow-ignore-next-line unused-export -- Kept for upcoming overlay features.
 export const getFlyoutMeta = () => {
   const overlayContainerMeta = getOverlayContainerMeta(OVERLAY_CONTAINER_TYPE)
 
@@ -48,10 +51,17 @@ export const openFlyout = async (
   return openOverlayContainer(OVERLAY_CONTAINER_TYPE, currentName, props)
 }
 
-export const closeFlyout = async (name: string, global: boolean = false) => {
+// Without a `routeIdentifier`, the flyout of the page shown right now is closed.
+export const closeFlyout = async (
+  name: string,
+  global: boolean = false,
+  routeIdentifier?: string,
+) => {
   let currentName = name
 
-  if (!global) {
+  if (!global && routeIdentifier) {
+    currentName = `${name}_${routeIdentifier}`
+  } else if (!global) {
     getCurrentApp().runWithContext(() => {
       const route = useRoute()
 

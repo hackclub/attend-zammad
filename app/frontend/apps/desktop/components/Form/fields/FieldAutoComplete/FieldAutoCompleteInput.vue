@@ -1,15 +1,8 @@
 <!-- Copyright (C) 2012-2026 Zammad Foundation, https://zammad-foundation.org/ -->
 
 <script setup lang="ts">
-import { useLazyQuery } from '@vue/apollo-composable'
-import {
-  refDebounced,
-  useDebounceFn,
-  useElementBounding,
-  useElementVisibility,
-  useWindowSize,
-  watchOnce,
-} from '@vueuse/core'
+import { useQuery } from '@vue/apollo-composable'
+import { refDebounced, useDebounceFn } from '@vueuse/core'
 import gql from 'graphql-tag'
 import { cloneDeep, escapeRegExp, isEqual, uniqBy } from 'lodash-es'
 import { useTemplateRef } from 'vue'
@@ -23,15 +16,16 @@ import type {
 } from '#shared/components/Form/fields/FieldAutocomplete/types.ts'
 import type { FormFieldContext } from '#shared/components/Form/types/field.ts'
 import useSelectOptions from '#shared/composables/useSelectOptions.ts'
-import { useTrapTab } from '#shared/composables/useTrapTab.ts'
 import { useFormBlock } from '#shared/form/useFormBlock.ts'
 import { i18n } from '#shared/i18n.ts'
 import { QueryHandler } from '#shared/server/apollo/handler/index.ts'
 import type { ObjectLike } from '#shared/types/utils.ts'
 import stopEvent from '#shared/utils/events.ts'
+import { deaccent } from '#shared/utils/labelMatching.ts'
 
 import CommonInputSearch from '#desktop/components/CommonInputSearch/CommonInputSearch.vue'
 import CommonSelect from '#desktop/components/CommonSelect/CommonSelect.vue'
+import { useSelectDropdown } from '#desktop/form/composables/useSelectDropdown/useSelectDropdown.ts'
 
 import FieldAutoCompleteOptionIcon from './FieldAutoCompleteOptionIcon.vue'
 
@@ -146,7 +140,18 @@ const select = useTemplateRef('select')
 
 const filter = ref('')
 
-const { activateTabTrap, deactivateTabTrap } = useTrapTab(input, true)
+const {
+  deactivateTabTrap,
+  isBelowHalfScreen,
+  isInputVisible,
+  openSelectDropdown,
+  openOrMoveFocusToDropdown,
+} = useSelectDropdown(props.context, {
+  input,
+  output: outputElement,
+  filterInput,
+  dropdown: select,
+})
 
 const clearFilter = () => {
   filter.value = ''
@@ -158,7 +163,7 @@ const trimmedFilter = computed(() => {
   return props.context.stripFilter(filter.value.trim())
 })
 
-const debouncedFilter = refDebounced(trimmedFilter, props.context.debounceInterval ?? 500)
+const debouncedFilter = refDebounced(trimmedFilter, props.context.debounceInterval ?? 400)
 
 const AutocompleteSearchDocument = gql`
   ${props.context.gqlQuery}
@@ -183,33 +188,19 @@ const defaultFilter = computed(() => {
 })
 
 const autocompleteQueryHandler = new QueryHandler(
-  useLazyQuery(
-    AutocompleteSearchDocument,
-    () => ({
+  useQuery<Record<string, AutoCompleteOption[]>>(AutocompleteSearchDocument, {
+    variables: () => ({
       input: {
         query: debouncedFilter.value || defaultFilter.value || '',
         limit: props.context.limit,
         ...additionalQueryParams(),
       },
     }),
-    () => ({
-      enabled: !!(debouncedFilter.value || defaultFilter.value),
-      cachePolicy: 'no-cache', // Do not use cache, because we want always up-to-date results.
-    }),
-  ),
+    enabled: () => !!(debouncedFilter.value || defaultFilter.value),
+    fetchPolicy: 'cache-and-network', // Show cached results immediately, then refresh from the server.
+    keepPreviousResult: true, // Keep the last results shown until those of a new search arrive.
+  }),
 )
-
-if (defaultFilter.value) {
-  autocompleteQueryHandler.load()
-} else {
-  watchOnce(
-    () => debouncedFilter.value,
-    (newValue) => {
-      if (!newValue.length) return
-      autocompleteQueryHandler.load()
-    },
-  )
-}
 
 const autocompleteQueryResultKey = (
   (AutocompleteSearchDocument.definitions[0] as OperationDefinitionNode).selectionSet
@@ -261,6 +252,8 @@ const selectOption = (option: SelectOption, focus = false) => {
 }
 
 const isLoading = autocompleteQueryHandler.loadingWithoutCachedResult()
+// With a kept result `isLoading` stays false, so the end of a search is told by this one.
+const isSearching = autocompleteQueryHandler.loading()
 const isUserTyping = ref(false)
 
 const selectNewOption = (option: SelectOption, focus = false) => {
@@ -306,7 +299,7 @@ watch(debouncedFilter, (newValue) => {
   emitResultUpdated()
 })
 
-watch(isLoading, (newValue, oldValue) => {
+watch(isSearching, (newValue, oldValue) => {
   // We need not to trigger when query was started.
   if (newValue && !oldValue) return
 
@@ -326,8 +319,6 @@ const onKeydownFilterInput = (event: KeyboardEvent) => {
   })
 }
 
-const deaccent = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-
 const availableOptionsWithMatches = computed(() => {
   // Trim and de-accent search keywords and compile them as a case-insensitive regex.
   //   Make sure to escape special regex characters!
@@ -341,20 +332,43 @@ const availableOptionsWithMatches = computed(() => {
   )
 })
 
-const childOptions = ref<AutoCompleteOption[]>([])
+const { childPage } = props.context
+
+const isChildPageOpen = computed(() => Boolean(childPage?.isOpen.value))
+
+// A child page which cannot be loaded closes on its own, and takes the focused element with it.
+watch(
+  [isChildPageOpen, () => Boolean(childPage?.isLoading.value)],
+  ([isOpen], [wasOpen, wasLoading]) => {
+    if (isOpen || !wasOpen || !wasLoading || !select.value?.isOpen) return
+
+    nextTick(() => {
+      if (document.activeElement && document.activeElement !== document.body) return
+
+      select.value?.moveFocusToDropdown(false)
+    })
+  },
+)
 
 const showChildOptions = (option: AutoCompleteOption) => {
-  if (!option.children) return
-  childOptions.value = option.children
+  if (!option.hasChildren) return
+
+  childPage?.open(option)
 }
 
 const clearChildOptions = () => {
-  if (!childOptions.value.length) return
-  childOptions.value = []
+  childPage?.close()
 }
 
+// The child options were not found by the search term, so another one leads back to the search results.
+watch(trimmedFilter, () => {
+  if (isChildPageOpen.value) clearChildOptions()
+})
+
+const loadMoreChildOptions = async () => childPage?.loadMore()
+
 const displayOptions = computed(() => {
-  if (childOptions.value.length) return childOptions.value
+  if (childPage && isChildPageOpen.value) return childPage.options.value
   return availableOptionsWithMatches.value
 })
 
@@ -374,56 +388,22 @@ const suggestedOptionLabel = computed(() => {
   return exactMatches[0].label || exactMatches[0].value.toString()
 })
 
-const inputElementBounds = useElementBounding(input)
-const isInputVisible = !!VITE_TEST_MODE || useElementVisibility(input)
-const windowSize = useWindowSize()
-
-const isBelowHalfScreen = computed(() => {
-  return inputElementBounds.y.value > windowSize.height.value / 2
-})
-
 const onCloseDropdown = () => {
   clearChildOptions()
   clearFilter()
   deactivateTabTrap()
   emit('close-select-dropdown')
+
+  props.context.node.emit('dropdown-close')
 }
 
 const foldDropdown = (event?: MouseEvent) => {
   if ((event?.target as HTMLElement)?.tagName !== 'INPUT' && select.value) {
     select.value.closeDropdown()
-    return onCloseDropdown()
   }
-}
-
-const openSelectDropdown = () => {
-  if (props.context.disabled) return
-  if (!input.value) return
-
-  select.value?.openDropdown(inputElementBounds, windowSize.height)
-
-  requestAnimationFrame(() => {
-    activateTabTrap()
-    if (props.context.noFiltering) outputElement.value?.focus()
-    else filterInput.value?.focus()
-  })
 }
 
 defineExpose({ openSelectDropdown })
-
-const openOrMoveFocusToDropdown = (lastOption = false) => {
-  if (!select.value?.isOpen) {
-    return openSelectDropdown()
-  }
-
-  deactivateTabTrap()
-
-  nextTick(() => {
-    requestAnimationFrame(() => {
-      select.value?.moveFocusToDropdown(lastOption)
-    })
-  })
-}
 
 const onFocusFilterInput = () => {
   filterInput.value?.focus()
@@ -520,13 +500,16 @@ useFormBlock(
       :grid-layout="context.gridLayout"
       :empty-initial-label-text="contextReactive.emptyInitialLabelText"
       :actions="context.actions"
-      :is-child-page="childOptions.length > 0"
+      :is-child-page="isChildPageOpen"
+      :has-more-options="childPage?.hasMore.value"
+      :is-loading-more-options="childPage?.isLoadingMore.value"
       no-options-label-translation
-      :is-loading="isLoading || isUserTyping"
+      :is-loading="isLoading || isUserTyping || childPage?.isLoading.value"
       :is-target-visible="isInputVisible"
       no-close
       passive
       initially-empty
+      :on-load-more="loadMoreChildOptions"
       @select="selectOption"
       @push="showChildOptions"
       @pop="clearChildOptions"
@@ -542,7 +525,7 @@ useFormBlock(
         aria-haspopup="menu"
         :aria-expanded="expanded"
         :name="context.node.name"
-        class="flex grow items-center gap-2.5 px-2.5 py-2 text-black focus:outline-hidden dark:text-white formkit-disabled:pointer-events-none"
+        class="flex grow items-center gap-2.5 px-2.5 py-2 text-contrast focus:outline-hidden formkit-disabled:pointer-events-none"
         :aria-labelledby="`label-${context.id}`"
         :aria-disabled="context.disabled"
         :aria-describedby="context.describedBy"
@@ -575,12 +558,12 @@ useFormBlock(
             role="listitem"
           >
             <div
-              class="inline-flex items-center gap-1 rounded bg-white px-1.5 py-0.5 text-xs text-black dark:bg-gray-200 dark:text-white formkit-alternative-background:bg-neutral-100 dark:formkit-alternative-background:bg-gray-200"
+              class="inline-flex items-center gap-1 rounded-sm bg-white px-1.5 py-0.5 text-xs/snug text-contrast dark:bg-gray-200 formkit-alternative-background:bg-neutral-100 dark:formkit-alternative-background:bg-gray-200"
             >
               <CommonIcon
                 v-if="getSelectedAutocompleteOptionIcon(selectedValue)"
                 :name="getSelectedAutocompleteOptionIcon(selectedValue)"
-                class="shrink-0 fill-gray-100 dark:fill-neutral-400"
+                class="shrink-0 fill-normal"
                 size="xs"
                 decorative
               />
@@ -657,7 +640,7 @@ useFormBlock(
               <CommonIcon
                 v-if="getSelectedAutocompleteOptionIcon(currentValue)"
                 :name="getSelectedAutocompleteOptionIcon(currentValue)"
-                class="shrink-0 fill-gray-100 dark:fill-neutral-400"
+                class="shrink-0 fill-normal"
                 size="tiny"
                 decorative
               />

@@ -6,7 +6,9 @@ import { computedAsync } from '@vueuse/core'
 import { cloneDeep } from 'lodash-es'
 import { storeToRefs } from 'pinia'
 import { watch, useTemplateRef, nextTick, onMounted, shallowRef } from 'vue'
+import { useRouter } from 'vue-router'
 
+import { useKeyboardShortcut } from '#shared/composables/useKeyboardShortcut/useKeyboardShortcut.ts'
 import { useTouchDevice } from '#shared/composables/useTouchDevice.ts'
 import { EnumTaskbarEntityAccess } from '#shared/graphql/types.ts'
 import { MutationHandler } from '#shared/server/apollo/handler/index.ts'
@@ -19,6 +21,7 @@ import CommonSectionCollapse from '#desktop/components/CommonSectionCollapse/Com
 import { useAnnouncer } from '#desktop/composables/accessibility/useAnnouncer.ts'
 import { useAccessibleDragAndDrop } from '#desktop/composables/dragAndDrop/useAccessibleDragAndDrop.ts'
 import { useKeyboardKeysForDragAndDrop } from '#desktop/composables/dragAndDrop/useKeyboardKeysForDragAndDrop.ts'
+import { provideActiveTaskbarTabEntityKey } from '#desktop/composables/useUserTaskbarTab.ts'
 import { useUserCurrentTaskbarItemListPrioMutation } from '#desktop/entities/user/current/graphql/mutations/userCurrentTaskbarItemListPrio.api.ts'
 import { useUserCurrentTaskbarTabsStore } from '#desktop/entities/user/current/stores/taskbarTabs.ts'
 
@@ -26,6 +29,7 @@ import UserTaskbarTabForbidden from './UserTaskbarTabForbidden.vue'
 import UserTaskbarTabNotFound from './UserTaskbarTabNotFound.vue'
 import UserTaskbarTabRemove from './UserTaskbarTabRemove.vue'
 import UserTaskbarTabsSkeleton from './UserTaskbarTabsSkeleton.vue'
+import { useTaskbarTabRemove } from './useTaskbarTabRemove.ts'
 
 export interface Props {
   collapsed?: boolean
@@ -41,7 +45,10 @@ const {
   hasTaskbarTabs,
   taskbarTabContexts,
   loading,
+  activeTaskbarTabEntityKey,
 } = storeToRefs(taskbarTabStore)
+
+provideActiveTaskbarTabEntityKey(activeTaskbarTabEntityKey)
 
 const { getTaskbarTabTypePlugin } = taskbarTabStore
 
@@ -209,6 +216,55 @@ const getTaskbarTabDirtyFlag = (tabEntityKey: string) => {
   )
 }
 
+const router = useRouter()
+
+const { removeTaskbarTab } = useTaskbarTabRemove()
+
+useKeyboardShortcut(
+  'close-current-tab',
+  () => {
+    const tabEntityKey = activeTaskbarTabEntityKey.value
+    if (!tabEntityKey) return
+
+    const taskbarTab = taskbarTabListByTabEntityKey.value[tabEntityKey]
+    if (!taskbarTab) return
+
+    removeTaskbarTab(
+      taskbarTab,
+      getTaskbarTabDirtyFlag(tabEntityKey),
+      getTaskbarTabTypePlugin(taskbarTab.type),
+    )
+  },
+  { onlyOutsideInputs: true },
+)
+
+// Wraps around at either end; without an active tab, next starts at the first and previous at
+//   the last one, as in the old desktop view.
+const activateSiblingTab = (step: 1 | -1) => {
+  const order = dndTaskbarTabListOrder.value
+  if (!order.length) return
+
+  const activeIndex = activeTaskbarTabEntityKey.value
+    ? order.indexOf(activeTaskbarTabEntityKey.value)
+    : -1
+
+  const index =
+    activeIndex === -1
+      ? step === 1
+        ? 0
+        : order.length - 1
+      : (activeIndex + step + order.length) % order.length
+
+  const link = getTaskbarTabLink(order[index])
+  if (link && link !== '#') router.push(link)
+}
+
+// Shift with an arrow extends a text selection, which has to keep working.
+const siblingTabShortcutOptions = { onlyOutsideInputs: true, onlyWithoutSelection: true }
+
+useKeyboardShortcut('show-next-tab', () => activateSiblingTab(1), siblingTabShortcutOptions)
+useKeyboardShortcut('show-previous-tab', () => activateSiblingTab(-1), siblingTabShortcutOptions)
+
 const { isTouchDevice } = useTouchDevice()
 </script>
 
@@ -240,7 +296,7 @@ const { isTouchDevice } = useTouchDevice()
           id="user-taskbar-tabs-popover-button"
           ref="popoverTarget"
           v-tooltip="$t('List of all user taskbar tabs')"
-          class="text-neutral-400 hover:outline-blue-900"
+          class="text-neutral-400! hover:outline-blue-900"
           icon="card-list"
           size="large"
           variant="neutral"
@@ -312,7 +368,7 @@ const { isTouchDevice } = useTouchDevice()
                 :taskbar-tab-link="getTaskbarTabLink(tabEntityKey)"
                 :collapsed="collapsed"
                 :is-active="index === selectedItemIndex"
-                class="group/link peer-focus-visible:trl:pl-(--tab-remove-bar-button-width) focus-visible-app-default [--tab-remove-bar-button-width:2rem] group-hover/tab:ltr:pr-(--tab-remove-bar-button-width) peer-focus-visible:ltr:pr-(--tab-remove-bar-button-width) group-hover/tab:rtl:pl-(--tab-remove-bar-button-width)"
+                class="group/link focus-visible-app-default [--tab-remove-bar-button-width:2rem] group-hover/tab:ltr:pr-(--tab-remove-bar-button-width) peer-focus-visible:ltr:pr-(--tab-remove-bar-button-width) group-hover/tab:rtl:pl-(--tab-remove-bar-button-width) peer-focus-visible:rtl:pl-(--tab-remove-bar-button-width)"
                 :class="{
                   'rounded-none group-first/tab:rounded-t-[10px] group-last/tab:rounded-b-[10px] focus-visible:-outline-offset-1!':
                     collapsed,

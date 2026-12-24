@@ -1,8 +1,12 @@
 // Copyright (C) 2012-2026 Zammad Foundation, https://zammad-foundation.org/
 
+import { waitFor, within } from '@testing-library/vue'
 import { h } from 'vue'
 
 import { renderComponent } from '#tests/support/components/index.ts'
+
+import { enableKeyboardShortcutHints } from '#shared/composables/useKeyboardShortcut/__tests__/support/enableKeyboardShortcutHints.ts'
+import { i18n } from '#shared/i18n.ts'
 
 import CommonPopover from '#desktop/components/CommonPopover/CommonPopover.vue'
 import { usePopover } from '#desktop/components/CommonPopover/usePopover.ts'
@@ -115,6 +119,103 @@ describe('rendering section', () => {
     await view.events.click(view.getByText('Example'))
 
     expect(clickHandler).toHaveBeenCalledOnce()
+  })
+
+  it('renders an item as unavailable and does not invoke its click handler', async () => {
+    const clickHandler = vi.fn()
+
+    const items: MenuItem[] = [
+      {
+        key: 'example',
+        label: 'Example',
+        onClick: clickHandler,
+        disabled: () => true,
+        disabledText: 'Not available right now.',
+      },
+    ]
+
+    const view = renderComponent(CommonPopoverMenu, {
+      shallow: false,
+      props: {
+        popover: null,
+        items,
+      },
+      router: true,
+    })
+
+    const item = view.getByRole('button', { name: 'Example' })
+
+    expect(item).toHaveAttribute('aria-disabled', 'true')
+    expect(item).toHaveAttribute('aria-description', 'Not available right now.')
+
+    await view.events.click(item)
+
+    expect(clickHandler).not.toHaveBeenCalled()
+  })
+
+  it('explains an unavailable item also over its truncated label', async () => {
+    const items: MenuItem[] = [
+      {
+        key: 'example',
+        label: 'Example',
+        disabled: () => true,
+        disabledText: 'Not available right now.',
+      },
+    ]
+
+    const view = renderComponent(CommonPopoverMenu, {
+      shallow: false,
+      props: {
+        popover: null,
+        items,
+      },
+      router: true,
+    })
+
+    const label = view.getByText('Example', { selector: 'span' })
+    Object.defineProperty(label, 'offsetWidth', { configurable: true, value: 50 })
+    Object.defineProperty(label, 'scrollWidth', { configurable: true, value: 200 })
+
+    await view.events.hover(label)
+
+    await waitFor(() =>
+      expect(view.getByRole('tooltip', { hidden: true })).toHaveTextContent(
+        'Not available right now.',
+      ),
+    )
+  })
+
+  it('renders a grouped item as unavailable and does not invoke its click handler', async () => {
+    const clickHandler = vi.fn()
+
+    const items: MenuItem[] = [
+      {
+        key: 'example',
+        label: 'Example',
+        groupLabel: 'Example group',
+        onClick: clickHandler,
+        disabled: () => true,
+        disabledText: 'Not available right now.',
+      },
+    ]
+
+    const view = renderComponent(CommonPopoverMenu, {
+      shallow: false,
+      props: {
+        popover: null,
+        items,
+      },
+      router: true,
+    })
+
+    const item = view.getByRole('menuitem', { name: 'Example' })
+
+    expect(item).toHaveAttribute('aria-disabled', 'true')
+    expect(item).toHaveAttribute('aria-description', 'Not available right now.')
+
+    await view.events.click(item)
+
+    expect(clickHandler).not.toHaveBeenCalled()
   })
 
   it('close popover on click on item or avoid closing', async () => {
@@ -244,15 +345,45 @@ describe('rendering section', () => {
       router: true,
     })
 
-    expect(view.getByRole('button', { name: 'group test' })).toBeInTheDocument()
-    expect(view.getByRole('button', { name: 'group test 2' })).toBeInTheDocument()
-    expect(view.getByRole('button', { name: 'group test 3' })).toBeInTheDocument()
-    expect(view.getByRole('button', { name: 'single-group test 3' })).toBeInTheDocument()
+    const testGroup = view.getByRole('group', { name: 'test group' })
+
+    expect(
+      within(testGroup)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual(['group test', 'group test 2', 'group test 3'])
+    expect(
+      within(testGroup).getByRole('heading', { name: 'test group', level: 3 }),
+    ).toBeInTheDocument()
+
+    const singleGroup = view.getByRole('group', { name: 'single group' })
+
+    expect(
+      within(singleGroup)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual(['single-group test 3'])
+    expect(
+      within(singleGroup).getByRole('heading', { name: 'single group', level: 3 }),
+    ).toBeInTheDocument()
+
     expect(view.getByRole('button', { name: 'single test' })).toBeInTheDocument()
+  })
 
-    expect(view.getByRole('heading', { name: 'test group', level: 3 })).toBeInTheDocument()
+  it('translates the group label', () => {
+    i18n.setTranslationMap(new Map([['test group', 'Testgruppe']]))
+    onTestFinished(() => i18n.setTranslationMap(new Map()))
 
-    expect(view.getByRole('heading', { name: 'single group', level: 3 })).toBeInTheDocument()
+    const view = renderComponent(CommonPopoverMenu, {
+      shallow: false,
+      props: {
+        popover: null,
+        items: [{ key: 'group-test', label: 'group test', groupLabel: 'test group' }],
+      },
+      router: true,
+    })
+
+    expect(view.getByRole('group', { name: 'Testgruppe' })).toBeInTheDocument()
   })
 
   it('shows message if no items are available', () => {
@@ -268,5 +399,32 @@ describe('rendering section', () => {
     })
 
     expect(view.baseElement).toHaveTextContent('No items available')
+  })
+})
+
+describe('keyboard shortcut of an item', () => {
+  beforeEach(enableKeyboardShortcutHints)
+
+  it.each([
+    ['a list', 'button', [{ key: 'logout', label: 'Sign out', keyboardShortcut: 'logout' }]],
+    [
+      'a group',
+      'menuitem',
+      [{ key: 'logout', label: 'Sign out', keyboardShortcut: 'logout', groupLabel: 'Session' }],
+    ],
+  ])('names and shows the keys of an item in %s', (_, role, items) => {
+    const view = renderComponent(CommonPopoverMenu, {
+      shallow: false,
+      props: {
+        popover: null,
+        items: items as MenuItem[],
+      },
+      router: true,
+    })
+
+    const control = view.getByRole(role, { name: 'Sign out' })
+
+    expect(control).toHaveAttribute('aria-keyshortcuts', 'Shift+L')
+    expect(control.querySelectorAll('kbd')).toHaveLength(2)
   })
 })

@@ -6,7 +6,7 @@ class Gql::ZammadSchema < GraphQL::Schema
   subscription  Gql::EntryPoints::Subscriptions
   context_class Gql::Context::CurrentUserAware
 
-  use GraphQL::Subscriptions::ActionCableSubscriptions, broadcast: true, default_broadcastable: false
+  use Gql::ActionCableSubscriptions, broadcast: true, default_broadcastable: false
   use GraphQL::Batch
   use GraphQL::FragmentCache
 
@@ -16,6 +16,7 @@ class Gql::ZammadSchema < GraphQL::Schema
   default_max_page_size 2000
   default_page_size 100
   max_complexity 10_000
+  complexity_cost_calculation_mode :future
 
   max_depth 8, count_introspection_fields: false
 
@@ -167,7 +168,7 @@ class Gql::ZammadSchema < GraphQL::Schema
   end
 
   def self.max_aliases_count
-    10
+    5
   end
 
   def self.max_directives_count

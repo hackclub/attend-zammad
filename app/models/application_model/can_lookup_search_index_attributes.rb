@@ -22,7 +22,7 @@ returns
 =end
 
   def search_index_attribute_lookup(include_references: true)
-    attributes = self.attributes
+    attributes = search_index_attributes
     self.attributes.each do |key, value|
       break if !include_references
 
@@ -64,6 +64,13 @@ returns
     end
 
     search_index_sanitize_store_attributes(attributes)
+  end
+
+  # Entry point for building a search index document, use search_index_attribute_lookup for referenced records.
+  def search_index_attribute_lookup_with_refresh(include_references: true)
+    ApplicationModel::CanLookupSearchIndexAttributes::RequestCache.refresh
+
+    search_index_attribute_lookup(include_references:)
   end
 
 =begin

@@ -8,6 +8,7 @@
 - `assets/arrow-clockwise.svg`
 - `assets/arrow-counterclockwise.svg`
 - `assets/arrow-repeat.svg`
+- `assets/arrows-angle-contract.svg`
 - `assets/arrows-collapse.svg`
 - `assets/arrows-expand.svg`
 - `assets/arrows-fullscreen.svg`
@@ -24,7 +25,12 @@
 - `assets/camera-video.svg`
 - `assets/camera.svg`
 - `assets/card-list.svg`
+- `assets/caret-down-fill.svg`
+- `assets/caret-left-fill.svg`
+- `assets/caret-right-fill.svg`
+- `assets/caret-up-fill.svg`
 - `assets/chat-left-text.svg`
+- `assets/chat-right-dots.svg`
 - `assets/chat.svg`
 - `assets/check-all.svg`
 - `assets/check-square.svg`
@@ -34,15 +40,20 @@
 - `assets/chevron-left.svg`
 - `assets/chevron-right.svg`
 - `assets/chevron-up.svg`
+- `assets/clock-fill.svg`
+- `assets/clock-pending.svg`
 - `assets/clock.svg`
 - `assets/code-slash.svg`
 - `assets/code-square.svg`
 - `assets/code.svg`
+- `assets/command.svg`
 - `assets/crown-right.svg`
 - `assets/crown-silver.svg`
+- `assets/ctrl.svg`
 - `assets/dash-circle.svg`
 - `assets/dash-square.svg`
 - `assets/download.svg`
+- `assets/emoji-dizzy.svg`
 - `assets/envelope.svg`
 - `assets/exclamation-triangle.svg`
 - `assets/eye-slash.svg`
@@ -59,6 +70,7 @@
 - `assets/globe.svg`
 - `assets/grid.svg`
 - `assets/grip-vertical.svg`
+- `assets/headphones.svg`
 - `assets/image.svg`
 - `assets/info-circle.svg`
 - `assets/key.svg`
@@ -66,10 +78,13 @@
 - `assets/lightbulb.svg`
 - `assets/lock.svg`
 - `assets/lock-fill.svg`
+- `assets/mic.svg`
+- `assets/option.svg`
 - `assets/paperclip.svg`
 - `assets/patch-check.svg`
 - `assets/pencil-square.svg`
 - `assets/pencil.svg`
+- `assets/person-workspace.svg`
 - `assets/person-x.svg`
 - `assets/phone.svg`
 - `assets/pin-angle.svg`
@@ -88,6 +103,7 @@
 - `assets/rss.svg`
 - `assets/search.svg`
 - `assets/shield-lock.svg`
+- `assets/shift.svg`
 - `assets/sms.svg`
 - `assets/sort-alpha-down.svg`
 - `assets/speedometer2.svg`
@@ -101,6 +117,7 @@
 - `assets/telegram.svg`
 - `assets/telephone-inbound.svg`
 - `assets/telephone-outbound.svg`
+- `assets/telephone-x.svg`
 - `assets/telephone.svg`
 - `assets/three-dots-vertical.svg`
 - `assets/trash3.svg`
@@ -110,6 +127,7 @@
 - `assets/wrench.svg`
 - `assets/x-circle.svg`
 - `assets/x-lg.svg`
+- `assets/x-square.svg`
 - `assets/x.svg`
 - `assets/zoom-in.svg`
 - `assets/zoom-out.svg`

@@ -17,10 +17,10 @@ RSpec.describe Tag, type: :request do
         expect(response).to have_http_status(:created)
       end
 
-      it 'deletes tag' do
+      it 'adds tag' do
         post '/api/v1/tags/add', params: payload
 
-        expect(described_class.tag_list(payload)).to be_present
+        expect(described_class.tag_list(payload)).to include(payload[:item])
       end
     end
 
@@ -103,14 +103,47 @@ RSpec.describe Tag, type: :request do
 
       context 'without search term' do
         before do
-          create_list(:tag, 2, tag_item: tags.last)
-          create_list(:tag, 1, tag_item: tags.first)
+          create(:tag, tag_item: tags.last)
+          create(:tag, tag_item: tags.last, o: create(:ticket))
+          create(:tag, tag_item: tags.first)
         end
 
         it 'most used is on first place without search term' do
           get '/api/v1/tag_search', params: { term: '' }
           expect(json_response.first['value']).to eq(tags.last.name)
         end
+      end
+    end
+  end
+
+  describe 'PUT /api/v1/tag_list/:id', authenticated_as: :admin do
+    let(:admin) { create(:admin) }
+    let(:item)  { create(:'tag/item') }
+
+    context 'when an object that uses the tag cannot be saved' do
+      let(:trigger) { create(:trigger, perform: { 'ticket.tags' => { operator: 'add', value: item.name } }) }
+
+      before do
+        trigger.update_columns(perform: trigger.perform.merge('ticket.owner_id' => { pre_condition: 'specific', value: '' }))
+      end
+
+      it 'names the object in the error', :aggregate_failures do
+        put "/api/v1/tag_list/#{item.id}", params: { name: 'renamed' }, as: :json
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json_response).to include(
+          'error_human'           => 'The tag could not be renamed because an object that uses it could not be saved: %s',
+          'unprocessable_content' => [start_with("Trigger / #{trigger.name} (##{trigger.id}): ")],
+        )
+      end
+    end
+
+    context 'when the new name is not valid' do
+      it 'answers with the validation error', :aggregate_failures do
+        put "/api/v1/tag_list/#{item.id}", params: { name: 'foo, bar' }, as: :json
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json_response).to include('error_human' => 'Name Commas and stars are not allowed in name.')
       end
     end
   end
@@ -125,9 +158,10 @@ RSpec.describe Tag, type: :request do
       Setting.set('tag_new', false)
     end
 
-    it 'does not add tags to the ticket' do
+    it 'does not add tags to the ticket', :aggregate_failures do
       post '/api/v1/tags/add', params: payload
       expect(response).to have_http_status(:forbidden)
+      expect(described_class.tag_list(payload)).not_to include(payload[:item])
     end
   end
 end

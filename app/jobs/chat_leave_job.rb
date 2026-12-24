@@ -6,6 +6,7 @@ class ChatLeaveJob < ApplicationJob
     # check if customer has permanently left the conversation
     chat_session = Chat::Session.find_by(id: chat_session_id)
     return if !chat_session
+    return if chat_session.state == 'closed'
     return if chat_session.recipients_active?
 
     chat_session.state = 'closed'
@@ -31,6 +32,6 @@ class ChatLeaveJob < ApplicationJob
     }
     chat_session.send_to_recipients(message, client_id)
 
-    Chat.broadcast_agent_state_update([chat_session.chat_id])
+    Chat.broadcast_agent_state_update([chat_session.chat_id], agent_ids: [chat_session.user_id])
   end
 end

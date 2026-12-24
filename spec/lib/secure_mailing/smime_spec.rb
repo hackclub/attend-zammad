@@ -282,6 +282,233 @@ RSpec.describe SecureMailing::SMIME do
         }
       end
 
+      context 'opaque signature, sender certificate not in store' do
+        let(:mail) do
+          smime_mail = Rails.root.join('spec/fixtures/files/smime/opaque_sender_not_in_store.eml').read
+          mail = Channel::EmailParser.new.parse(smime_mail.to_s)
+          SecureMailing.incoming(mail)
+
+          mail
+        end
+
+        it 'shows the content and marks the signature as unverified' do
+          expect(mail[:body]).to include('Some text')
+          expect(mail['x-zammad-article-preferences'][:security][:sign][:success]).to be false
+          expect(mail['x-zammad-article-preferences'][:security][:sign][:comment]).to eq('The certificate for verification could not be found.')
+          expect(mail['x-zammad-article-preferences'][:security][:encryption][:success]).to be false
+          expect(mail['x-zammad-article-preferences'][:security][:encryption][:comment]).to be_nil
+        end
+      end
+
+      context 'opaque signature, signer certificate not bundled in the mail' do
+        let(:mail) do
+          smime_mail = Rails.root.join('spec/fixtures/files/smime/opaque_no_bundled_signer_cert.eml').read
+          mail = Channel::EmailParser.new.parse(smime_mail.to_s)
+          SecureMailing.incoming(mail)
+
+          mail
+        end
+
+        it 'still shows the content and marks the signature as unverified' do
+          expect(mail[:body]).to include('Some text')
+          expect(mail['x-zammad-article-preferences'][:security][:sign][:success]).to be false
+          expect(mail['x-zammad-article-preferences'][:security][:sign][:comment]).to eq('The certificate for verification could not be found.')
+        end
+      end
+
+      # The encapsulated content of an opaque signature is parsed and shown even for an unknown
+      # signer; X-Zammad headers are not taken from that content.
+      context 'opaque signature with X-Zammad headers in the content' do
+        let(:mail) do
+          signer_key  = OpenSSL::PKey::RSA.new(2048)
+          signer_cert = OpenSSL::X509::Certificate.new
+          signer_cert.version    = 2
+          signer_cert.serial     = 1
+          signer_cert.subject    = OpenSSL::X509::Name.parse("/CN=example.com/emailAddress=#{sender_email_address}")
+          signer_cert.issuer     = signer_cert.subject
+          signer_cert.public_key = signer_key.public_key
+          signer_cert.not_before = Time.zone.now
+          signer_cert.not_after  = 1.hour.from_now
+          signer_cert.sign(signer_key, OpenSSL::Digest.new('SHA256'))
+
+          # The signed content is a MIME entity that also carries X-Zammad headers.
+          signed_content = <<~SIGNED.gsub(%r{\n}, "\r\n")
+            Content-Type: text/plain
+            X-Zammad-Ticket-Id: 99999
+            X-Zammad-Session-User-Id: 1
+            X-Zammad-Ticket-Followup-Customer: customer@example.com
+            X-Zammad-Article-Internal: true
+
+            Secured opaque body
+          SIGNED
+
+          # Flag 0 (no DETACHED) produces an opaque signature with the content embedded.
+          p7         = OpenSSL::PKCS7.sign(signer_cert, signer_key, signed_content, [], 0)
+          smime_body = OpenSSL::PKCS7.write_smime(p7)
+          smime_mail = "From: #{sender_email_address}\r\nTo: #{recipient_email_address}\r\nSubject: test\r\n#{smime_body}"
+
+          mail = Channel::EmailParser.new.parse(smime_mail)
+          SecureMailing.incoming(mail)
+
+          mail
+        end
+
+        it 'shows the content but does not adopt its X-Zammad headers' do
+          expect(mail[:body]).to include('Secured opaque body')
+          expect(mail['x-zammad-article-preferences'][:security][:sign][:success]).to be false
+          expect(mail[:'x-zammad-ticket-id']).to be_nil
+          expect(mail[:'x-zammad-session-user-id']).to be_nil
+          expect(mail[:'x-zammad-ticket-followup-customer']).to be_nil
+          expect(mail[:'x-zammad-article-internal']).to be_nil
+          # The `raw-*` header twins are not adopted either.
+          expect(mail['raw-x-zammad-ticket-id']).to be_nil
+        end
+      end
+
+      # Sender and routing headers are kept from the original mail, while the subject is still
+      # taken from the content (RFC 8551 protected headers).
+      context 'opaque signature with sender and routing headers in the content' do
+        let(:mail) do
+          signer_key  = OpenSSL::PKey::RSA.new(2048)
+          signer_cert = OpenSSL::X509::Certificate.new
+          signer_cert.version    = 2
+          signer_cert.serial     = 1
+          signer_cert.subject    = OpenSSL::X509::Name.parse("/CN=example.com/emailAddress=#{sender_email_address}")
+          signer_cert.issuer     = signer_cert.subject
+          signer_cert.public_key = signer_key.public_key
+          signer_cert.not_before = Time.zone.now
+          signer_cert.not_after  = 1.hour.from_now
+          signer_cert.sign(signer_key, OpenSSL::Digest.new('SHA256'))
+
+          signed_content = <<~SIGNED.gsub(%r{\n}, "\r\n")
+            Content-Type: text/plain
+            From: inner@example.com
+            Reply-To: inner@example.com
+            To: other-group@example.com
+            References: <inner-thread@example.com>
+            Message-ID: <inner-msgid@example.com>
+            Subject: protected inner subject
+
+            Secured opaque body
+          SIGNED
+
+          p7         = OpenSSL::PKCS7.sign(signer_cert, signer_key, signed_content, [], 0)
+          smime_body = OpenSSL::PKCS7.write_smime(p7)
+          smime_mail = "From: #{sender_email_address}\r\nTo: #{recipient_email_address}\r\nSubject: outer subject\r\n#{smime_body}"
+
+          mail = Channel::EmailParser.new.parse(smime_mail)
+          SecureMailing.incoming(mail)
+
+          mail
+        end
+
+        it 'keeps the outer sender and routing but still adopts the protected subject' do
+          expect(mail[:body]).to include('Secured opaque body')
+          # Sender / routing identity is kept from the original mail.
+          expect(mail[:from]).to eq(sender_email_address)
+          expect(mail[:from_email]).to eq(sender_email_address)
+          expect(mail[:'reply-to']).to be_nil
+          expect(mail[:to]).to eq(recipient_email_address)
+          # Threading identity (used to select/link tickets) is not taken from the content.
+          expect(mail[:references]).to be_nil
+          expect(mail[:message_id]).not_to include('inner-msgid')
+          # The encrypted Subject is a protected header and is still adopted.
+          expect(mail[:subject]).to eq('protected inner subject')
+        end
+      end
+
+      # A case-variant X-Zammad name and its raw- twin are not adopted either.
+      context 'opaque signature with a case-variant X-Zammad header' do
+        let(:mail) do
+          signer_key  = OpenSSL::PKey::RSA.new(2048)
+          signer_cert = OpenSSL::X509::Certificate.new
+          signer_cert.version    = 2
+          signer_cert.serial     = 1
+          signer_cert.subject    = OpenSSL::X509::Name.parse("/CN=example.com/emailAddress=#{sender_email_address}")
+          signer_cert.issuer     = signer_cert.subject
+          signer_cert.public_key = signer_key.public_key
+          signer_cert.not_before = Time.zone.now
+          signer_cert.not_after  = 1.hour.from_now
+          signer_cert.sign(signer_key, OpenSSL::Digest.new('SHA256'))
+
+          signed_content = <<~SIGNED.gsub(%r{\n}, "\r\n")
+            Content-Type: text/plain
+            X-ZaMmAd-Ticket-Id: 88888
+
+            Secured opaque body
+          SIGNED
+
+          p7         = OpenSSL::PKCS7.sign(signer_cert, signer_key, signed_content, [], 0)
+          smime_body = OpenSSL::PKCS7.write_smime(p7)
+          smime_mail = "From: #{sender_email_address}\r\nTo: #{recipient_email_address}\r\nSubject: test\r\n#{smime_body}"
+
+          mail = Channel::EmailParser.new.parse(smime_mail)
+          SecureMailing.incoming(mail)
+
+          mail
+        end
+
+        it 'does not adopt case-variant or raw- X-Zammad headers' do
+          expect(mail[:body]).to include('Secured opaque body')
+          expect(mail[:'x-zammad-ticket-id']).to be_nil
+          expect(mail['raw-x-zammad-ticket-id']).to be_nil
+        end
+      end
+
+      context 'opaque signature mislabelled as signed-data but actually encrypted' do
+        before do
+          create(:smime_certificate, fixture: recipient_email_address)
+        end
+
+        let(:mail) do
+          smime_mail = Channel::EmailBuild.build(
+            from:         sender_email_address,
+            to:           recipient_email_address,
+            body:         raw_body,
+            content_type: 'text/plain',
+            security:     {
+              type:       'S/MIME',
+              sign:       { success: false },
+              encryption: { success: true },
+            },
+          )
+          smime_mail.header['Content-Type'] = 'application/pkcs7-mime; smime-type=signed-data; name="smime.p7m"'
+
+          mail = Channel::EmailParser.new.parse(smime_mail.to_s)
+          SecureMailing.incoming(mail)
+
+          mail
+        end
+
+        it 'keeps the payload reachable as attachment instead of wiping the mail' do
+          expect(mail[:attachments].any? { |attachment| attachment[:filename] == 'smime.p7m' }).to be(true)
+          expect(mail['x-zammad-article-preferences'][:security][:sign][:success]).to be(false)
+        end
+      end
+
+      context 'opaque signature with mixed-case smime-type' do
+        before do
+          create(:smime_certificate, :with_private, fixture: sender_email_address)
+          stub_const('OpenSSL::PKCS7::DETACHED', nil)
+        end
+
+        let(:mail) do
+          smime_mail = build_mail
+          smime_mail.header['Content-Type'] = smime_mail.header['Content-Type'].to_s.sub('signed-data', 'Signed-Data')
+
+          mail = Channel::EmailParser.new.parse(smime_mail.to_s)
+          SecureMailing.incoming(mail)
+
+          mail
+        end
+
+        it 'treats it as signed instead of encrypted' do
+          expect(mail[:body]).to include(raw_body)
+          expect(mail['x-zammad-article-preferences'][:security][:sign][:success]).to be(true)
+          expect(mail['x-zammad-article-preferences'][:security][:encryption][:comment]).to be_nil
+        end
+      end
+
       context 'sender certificate present' do
 
         before do
@@ -343,6 +570,11 @@ RSpec.describe SecureMailing::SMIME do
           it 'check that body was verified' do
             expect(mail[:body]).to include(raw_body)
           end
+
+          it 'check that it is not treated as encrypted' do
+            expect(mail['x-zammad-article-preferences'][:security][:encryption][:success]).to be false
+            expect(mail['x-zammad-article-preferences'][:security][:encryption][:comment]).to be_nil
+          end
         end
 
         context 'sender is signer' do
@@ -395,6 +627,41 @@ RSpec.describe SecureMailing::SMIME do
           end
 
           it 'verifies with comment' do
+            expect(mail['x-zammad-article-preferences'][:security][:sign][:success]).to be false
+            expect(mail['x-zammad-article-preferences'][:security][:sign][:comment]).to eq('This message was not signed by its sender.')
+            expect(mail['x-zammad-article-preferences'][:security][:encryption][:success]).to be false
+            expect(mail['x-zammad-article-preferences'][:security][:encryption][:comment]).to be_nil
+          end
+        end
+
+        # The sender comparison uses the envelope From, which is also what the article is
+        # attributed to, and not the From of the re-parsed content.
+        context 'opaque signature with a From header in the content' do
+          let(:mail) do
+            signer_key  = OpenSSL::PKey::RSA.new(Rails.root.join("spec/fixtures/files/smime/#{sender_email_address}.key").read,
+                                                 Rails.root.join("spec/fixtures/files/smime/#{sender_email_address}.secret").read.strip)
+            signer_cert = OpenSSL::X509::Certificate.new(Rails.root.join("spec/fixtures/files/smime/#{sender_email_address}.crt").read)
+
+            signed_content = <<~SIGNED.gsub(%r{\n}, "\r\n")
+              Content-Type: text/plain
+              From: #{sender_email_address}
+              Subject: protected inner subject
+
+              #{raw_body}
+            SIGNED
+
+            p7         = OpenSSL::PKCS7.sign(signer_cert, signer_key, signed_content, [], 0)
+            smime_body = OpenSSL::PKCS7.write_smime(p7)
+            smime_mail = "From: #{cc_customer_email_address}\r\nTo: #{recipient_email_address}\r\nSubject: outer subject\r\n#{smime_body}"
+
+            mail = Channel::EmailParser.new.parse(smime_mail)
+            SecureMailing.incoming(mail)
+
+            mail
+          end
+
+          it 'compares the signer against the envelope sender' do
+            expect(mail[:from]).to eq(cc_customer_email_address)
             expect(mail['x-zammad-article-preferences'][:security][:sign][:success]).to be false
             expect(mail['x-zammad-article-preferences'][:security][:sign][:comment]).to eq('This message was not signed by its sender.')
             expect(mail['x-zammad-article-preferences'][:security][:encryption][:success]).to be false
@@ -827,6 +1094,88 @@ RSpec.describe SecureMailing::SMIME do
       let!(:recipient_certificate)    { create(:smime_certificate, :with_private, fixture: recipient_email_address) }
       let!(:cc_recipient_certificate) { create(:smime_certificate, :with_private, fixture: cc_recipient_email_address) }
 
+      # X-Zammad headers are not taken from decrypted content.
+      context 'enveloped message with X-Zammad headers in the content' do
+        let(:mail) do
+          recipient_cert = OpenSSL::X509::Certificate.new(Rails.root.join("spec/fixtures/files/smime/#{recipient_email_address}.crt").read)
+
+          # The encrypted content is a MIME entity that also carries X-Zammad headers.
+          inner = <<~INNER.gsub(%r{\n}, "\r\n")
+            Content-Type: text/plain
+            X-Zammad-Ticket-Id: 99999
+            X-Zammad-Session-User-Id: 1
+            X-Zammad-Ticket-Followup-Customer: customer@example.com
+            X-Zammad-Article-Internal: true
+
+            Secured enveloped body
+          INNER
+
+          p7         = OpenSSL::PKCS7.encrypt([recipient_cert], inner, OpenSSL::Cipher.new('AES-128-CBC'))
+          smime_body = OpenSSL::PKCS7.write_smime(p7)
+          smime_mail = "From: #{sender_email_address}\r\nTo: #{recipient_email_address}\r\nSubject: test\r\n#{smime_body}"
+
+          mail = Channel::EmailParser.new.parse(smime_mail)
+          SecureMailing.incoming(mail)
+
+          mail
+        end
+
+        it 'decrypts and shows the content but does not adopt its X-Zammad headers' do
+          expect(mail[:body]).to include('Secured enveloped body')
+          expect(mail['x-zammad-article-preferences'][:security][:encryption][:success]).to be true
+          expect(mail[:'x-zammad-ticket-id']).to be_nil
+          expect(mail[:'x-zammad-session-user-id']).to be_nil
+          expect(mail[:'x-zammad-ticket-followup-customer']).to be_nil
+          expect(mail[:'x-zammad-article-internal']).to be_nil
+          # The `raw-*` header twins are not adopted either.
+          expect(mail['raw-x-zammad-ticket-id']).to be_nil
+        end
+      end
+
+      # Sender and routing headers are kept from the original mail, while the subject is still
+      # taken from the content (RFC 8551 protected headers).
+      context 'enveloped message with sender and routing headers in the content' do
+        let(:mail) do
+          recipient_cert = OpenSSL::X509::Certificate.new(Rails.root.join("spec/fixtures/files/smime/#{recipient_email_address}.crt").read)
+
+          inner = <<~INNER.gsub(%r{\n}, "\r\n")
+            Content-Type: text/plain
+            From: inner@example.com
+            Reply-To: inner@example.com
+            To: other-group@example.com
+            References: <inner-thread@example.com>
+            Message-ID: <inner-msgid@example.com>
+            Subject: protected inner subject
+
+            Secured enveloped body
+          INNER
+
+          p7         = OpenSSL::PKCS7.encrypt([recipient_cert], inner, OpenSSL::Cipher.new('AES-128-CBC'))
+          smime_body = OpenSSL::PKCS7.write_smime(p7)
+          smime_mail = "From: #{sender_email_address}\r\nTo: #{recipient_email_address}\r\nSubject: outer subject\r\n#{smime_body}"
+
+          mail = Channel::EmailParser.new.parse(smime_mail)
+          SecureMailing.incoming(mail)
+
+          mail
+        end
+
+        it 'keeps the outer sender and routing but still adopts the protected subject' do
+          expect(mail[:body]).to include('Secured enveloped body')
+          expect(mail['x-zammad-article-preferences'][:security][:encryption][:success]).to be true
+          # Sender / routing identity is kept from the original mail.
+          expect(mail[:from]).to eq(sender_email_address)
+          expect(mail[:from_email]).to eq(sender_email_address)
+          expect(mail[:'reply-to']).to be_nil
+          expect(mail[:to]).to eq(recipient_email_address)
+          # Threading identity (used to select/link tickets) is not taken from the content.
+          expect(mail[:references]).to be_nil
+          expect(mail[:message_id]).not_to include('inner-msgid')
+          # The encrypted Subject is a protected header and is still adopted.
+          expect(mail[:subject]).to eq('protected inner subject')
+        end
+      end
+
       context 'private key present' do
 
         let(:mail) do
@@ -1096,6 +1445,18 @@ RSpec.describe SecureMailing::SMIME do
           expect(article.attachments.count).to eq(1)
           expect(article.attachments.first.filename).to eq('test-file1.txt')
         end
+      end
+    end
+
+    context 'when the raw email exceeds the structure limits' do
+      before do
+        allow_any_instance_of(Channel::EmailParser::StructureCheck).to receive(:verify!).and_raise(Channel::EmailParser::StructureCheck::LimitExceeded, 'The email has more than 500 parts.')
+      end
+
+      it 'fails with the limit as the reason' do
+        failure = { 'success' => false, 'comment' => 'The email has more than 500 parts.' }
+
+        expect(SecureMailing.retry(article)).to include({ 'type' => 'S/MIME', 'sign' => failure, 'encryption' => failure })
       end
     end
   end

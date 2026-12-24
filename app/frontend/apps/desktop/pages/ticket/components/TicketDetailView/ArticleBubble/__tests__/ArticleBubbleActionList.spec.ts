@@ -1,14 +1,20 @@
 // Copyright (C) 2012-2026 Zammad Foundation, https://zammad-foundation.org/
 
-import { waitFor } from '@testing-library/vue'
-import { computed, ref } from 'vue'
+import { fireEvent, waitFor } from '@testing-library/vue'
+import { computed, ref, shallowRef } from 'vue'
 
 import { renderComponent } from '#tests/support/components/index.ts'
 import { mockApplicationConfig } from '#tests/support/mock-applicationConfig.ts'
+import { mockPermissions } from '#tests/support/mock-permissions.ts'
 
+import { useNotifications } from '#shared/components/CommonNotifications/useNotifications.ts'
+import type { FormRef } from '#shared/components/Form/types.ts'
 import { createArticleTranslationMock } from '#shared/entities/ticket-article/__tests__/mocks/articleTranslation.ts'
 import { createDummyArticle } from '#shared/entities/ticket-article/__tests__/mocks/ticket-articles.ts'
 import { createDummyTicket } from '#shared/entities/ticket-article/__tests__/mocks/ticket.ts'
+import { forwardEmail } from '#shared/entities/ticket-article/action/plugins/email/forward.ts'
+import { replyToEmail } from '#shared/entities/ticket-article/action/plugins/email/reply.ts'
+import { getArticleSelection } from '#shared/entities/ticket-article/composables/getArticleSelection.ts'
 import {
   mockTicketArticleTranslationTargetLocalesQuery,
   mockTicketArticleTranslationTargetLocalesQueryError,
@@ -21,6 +27,21 @@ import { GraphQLErrorTypes } from '#shared/types/error.ts'
 
 import { provideTicketInformationMocks } from '#desktop/entities/ticket/__tests__/mocks/provideTicketInformationMocks.ts'
 import ArticleBubbleActionList from '#desktop/pages/ticket/components/TicketDetailView/ArticleBubble/ArticleBubbleActionList.vue'
+
+vi.mock('#shared/entities/ticket-article/action/plugins/email/reply.ts', () => ({
+  replyToEmail: vi.fn(),
+}))
+
+vi.mock('#shared/entities/ticket-article/action/plugins/email/forward.ts', () => ({
+  forwardEmail: vi.fn(),
+}))
+
+vi.mock('#shared/entities/ticket-article/composables/getArticleSelection.ts', () => ({
+  getArticleSelection: vi.fn(),
+}))
+
+// The actions working in the ticket form wait for its first settlement.
+const settledForm = () => shallowRef<FormRef | undefined>({ formInitialSettled: true } as FormRef)
 
 // The tab's translation state, as the bubble injects it.
 let articleTranslation = createArticleTranslationMock()
@@ -84,7 +105,11 @@ const renderArticleBubbleActionList = (options?: {
           },
         })
 
-        provideTicketInformationMocks(ticket, { articleTranslation, ...provideOverrides })
+        provideTicketInformationMocks(ticket, {
+          articleTranslation,
+          form: settledForm(),
+          ...provideOverrides,
+        })
 
         return { position, article }
       },
@@ -235,9 +260,121 @@ describe('ArticleBubbleActionList', () => {
     expect(wrapper.queryByRole('menuitem', { name: 'Set to internal' })).not.toBeInTheDocument()
   })
 
+  describe('before the ticket form is set up', () => {
+    it('disables the actions working in the form, and keeps the others usable', async () => {
+      const form = shallowRef<FormRef | undefined>({ formInitialSettled: false } as FormRef)
+
+      const wrapper = renderArticleBubbleActionList({ provideOverrides: { form } })
+
+      expect(wrapper.getByRole('button', { name: 'Follow up' })).toBeDisabled()
+
+      await wrapper.events.click(wrapper.getByRole('button', { name: 'Action menu button' }))
+
+      expect(wrapper.getByRole('button', { name: 'Forward' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      )
+      expect(wrapper.getByRole('button', { name: 'Set to internal' })).not.toHaveAttribute(
+        'aria-disabled',
+      )
+      expect(wrapper.getByRole('button', { name: 'Download raw email' })).not.toHaveAttribute(
+        'aria-disabled',
+      )
+
+      await wrapper.events.click(wrapper.getByRole('button', { name: 'Forward' }))
+
+      expect(forwardEmail).not.toHaveBeenCalled()
+    })
+
+    it('does not reply on an activation the disabled button cannot prevent', async () => {
+      vi.mocked(replyToEmail).mockClear()
+
+      const form = shallowRef<FormRef | undefined>({ formInitialSettled: false } as FormRef)
+
+      const wrapper = renderArticleBubbleActionList({ provideOverrides: { form } })
+
+      const followUp = wrapper.getByRole('button', { name: 'Follow up' })
+
+      // Neither a script nor Enter on the button focused by a script respects pointer-events.
+      followUp.click()
+      followUp.focus()
+      await wrapper.events.keyboard('{Enter}')
+
+      expect(replyToEmail).not.toHaveBeenCalled()
+    })
+
+    it('enables the actions working in the form once it has settled', async () => {
+      const form = shallowRef<FormRef | undefined>()
+
+      const wrapper = renderArticleBubbleActionList({ provideOverrides: { form } })
+
+      const followUp = wrapper.getByRole('button', { name: 'Follow up' })
+
+      expect(followUp).toBeDisabled()
+
+      form.value = { formInitialSettled: true } as FormRef
+
+      await waitFor(() => expect(followUp).toBeEnabled())
+    })
+  })
+
+  describe('with a pending action', () => {
+    const mockPendingReply = () => {
+      let resolveReply!: () => void
+
+      vi.mocked(replyToEmail).mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          resolveReply = resolve
+        }),
+      )
+
+      return () => resolveReply()
+    }
+
+    it('shows the busy state on the triggering button and blocks the other actions until it settles', async () => {
+      const resolveReply = mockPendingReply()
+
+      const wrapper = renderArticleBubbleActionList()
+
+      const followUp = wrapper.getByRole('button', { name: 'Follow up' })
+      const menu = wrapper.getByRole('button', { name: 'Action menu button' })
+
+      await wrapper.events.click(followUp)
+
+      expect(followUp).toHaveAttribute('aria-busy', 'true')
+      expect(followUp).toHaveAttribute('aria-disabled', 'true')
+      expect(menu).toHaveAttribute('aria-disabled', 'true')
+
+      resolveReply()
+
+      await waitFor(() => expect(followUp).not.toHaveAttribute('aria-busy', 'true'))
+      expect(followUp).not.toHaveAttribute('aria-disabled')
+      expect(menu).not.toHaveAttribute('aria-disabled')
+    })
+
+    it('ignores further clicks while the action is pending', async () => {
+      const resolveReply = mockPendingReply()
+
+      const wrapper = renderArticleBubbleActionList()
+
+      const followUp = wrapper.getByRole('button', { name: 'Follow up' })
+
+      await wrapper.events.click(followUp)
+      // The disabled button takes no pointer events, so the click is dispatched directly.
+      await fireEvent.click(followUp)
+
+      expect(replyToEmail).toHaveBeenCalledOnce()
+
+      resolveReply()
+    })
+  })
+
   describe('with article translation', () => {
-    // `available` stands for the server's answer for the current language, as the tab reports it.
-    const enableTranslation = (available?: boolean) => {
+    beforeEach(() => {
+      mockPermissions(['ticket.agent'])
+    })
+
+    const enableTranslation = () => {
       mockApplicationConfig({
         content_translation_service: true,
         content_translation_ticket_article: true,
@@ -255,13 +392,11 @@ describe('ArticleBubbleActionList', () => {
       // What the tab does on creation: asks the server whether it can translate.
       store.loadTargetLocales()
 
-      if (available !== undefined) articleTranslation.hasDirectTranslationAction = () => available
-
       return store
     }
 
-    it('shows the direct button for an article with a stored translation, and no menu entry', async () => {
-      enableTranslation(true)
+    it('shows the translate control, and no menu entry', async () => {
+      enableTranslation()
 
       const wrapper = renderArticleBubbleActionList({})
 
@@ -273,41 +408,8 @@ describe('ArticleBubbleActionList', () => {
       expect(wrapper.queryByRole('menuitem', { name: /Translate/ })).not.toBeInTheDocument()
     })
 
-    it('offers the menu entry for an article without one, and no direct button', async () => {
-      enableTranslation(false)
-
-      const wrapper = renderArticleBubbleActionList({})
-
-      await waitFor(() =>
-        expect(
-          wrapper.queryByRole('button', { name: 'Translate article' }),
-        ).not.toBeInTheDocument(),
-      )
-
-      await wrapper.events.click(wrapper.getByRole('button', { name: 'Action menu button' }))
-
-      expect(
-        await wrapper.findByRole('menuitem', { name: 'Translate to English' }),
-      ).toBeInTheDocument()
-    })
-
-    it('translates the article from the menu', async () => {
-      enableTranslation(false)
-
-      const wrapper = renderArticleBubbleActionList({
-        // Performing an action reads the reply form, which the ticket mock does not carry.
-        provideOverrides: { form: ref() },
-      })
-
-      await wrapper.events.click(wrapper.getByRole('button', { name: 'Action menu button' }))
-      // The click handler sits on the button inside the menu item.
-      await wrapper.events.click(await wrapper.findByText('Translate to English'))
-
-      expect(articleTranslation.showTranslation).toHaveBeenCalledTimes(1)
-    })
-
-    it('translates the article with the direct button', async () => {
-      enableTranslation(true)
+    it('translates the article with the translate control', async () => {
+      enableTranslation()
 
       const wrapper = renderArticleBubbleActionList({})
 
@@ -316,35 +418,37 @@ describe('ArticleBubbleActionList', () => {
       expect(articleTranslation.showTranslation).toHaveBeenCalledTimes(1)
     })
 
-    // The article keeps its content while translating, so the button is what shows the waiting.
-    it('pulses and offers to stop while the translation is on its way', async () => {
-      enableTranslation(true)
+    // The article body names the running translation; the button only refuses it.
+    it.each([
+      ['on its way', { status: 'pending' } as const],
+      [
+        'regenerated for the shown one',
+        { status: 'done', content: 'Hallo', translated: true, regenerating: true } as const,
+      ],
+    ])('is busy and refuses the press while a translation is %s', async (_, state) => {
+      enableTranslation()
       articleTranslation.isTranslationActive = () => true
-      articleTranslation.translationFor = () => ({ status: 'pending' })
+      articleTranslation.translationFor = () => state
 
       const wrapper = renderArticleBubbleActionList({})
 
-      const toggle = await wrapper.findByRole('button', {
-        name: 'Stop translating the article',
-      })
+      const toggle = await wrapper.findByRole('button', { name: 'Translate article' })
 
       expect(toggle).toHaveAttribute('aria-busy', 'true')
-
-      // Only the icon pulses; the button itself stays still.
-      const icon = toggle.querySelector('.icon-square-fill')
-      expect(icon).toBeInTheDocument()
-      expect(icon).toHaveClass('animate-pulse')
+      expect(toggle).toHaveAttribute('aria-disabled', 'true')
+      expect(toggle).toHaveAttribute('aria-pressed', 'false')
+      expect(toggle).toHaveClass('text-normal/50!')
 
       await wrapper.events.click(toggle)
 
-      expect(articleTranslation.showOriginal).toHaveBeenCalledTimes(1)
+      expect(articleTranslation.showOriginal).not.toHaveBeenCalled()
+      expect(articleTranslation.showTranslation).not.toHaveBeenCalled()
     })
 
-    it('keeps the direct button while the translation is shown, to switch back', async () => {
+    it('keeps the translate control while the translation is shown, to switch back', async () => {
       enableTranslation()
       const active = ref(true)
       articleTranslation.isTranslationActive = () => active.value
-      articleTranslation.hasDirectTranslationAction = () => active.value
 
       const wrapper = renderArticleBubbleActionList({})
 
@@ -357,28 +461,60 @@ describe('ArticleBubbleActionList', () => {
       active.value = false
 
       await waitFor(() =>
-        expect(
-          wrapper.queryByRole('button', { name: /original|Translate article/ }),
-        ).not.toBeInTheDocument(),
+        expect(wrapper.getByRole('button', { name: 'Translate article' })).toHaveAttribute(
+          'aria-pressed',
+          'false',
+        ),
       )
     })
 
-    it('offers to translate again after a failure, with the original back in the bubble', async () => {
-      enableTranslation(true)
+    // The article body names the failure and offers the retry.
+    it('is disabled and refuses the press after a failure', async () => {
+      enableTranslation()
+      articleTranslation.isTranslationActive = () => true
       articleTranslation.translationFor = () => ({ status: 'error', error: 'Provider down' })
 
       const wrapper = renderArticleBubbleActionList({})
 
       const toggle = await wrapper.findByRole('button', { name: 'Translate article' })
+
+      expect(toggle).toHaveAttribute('aria-disabled', 'true')
+      expect(toggle).toHaveAttribute('aria-busy', 'false')
       expect(toggle).toHaveAttribute('aria-pressed', 'false')
+      expect(toggle).toHaveClass('text-normal/50!')
+      expect(toggle).not.toHaveClass('border-red-500!')
+      expect(toggle).not.toHaveClass('text-red-500!')
 
       await wrapper.events.click(toggle)
 
-      expect(articleTranslation.showTranslation).toHaveBeenCalledTimes(1)
+      expect(articleTranslation.showOriginal).not.toHaveBeenCalled()
+      expect(articleTranslation.showTranslation).not.toHaveBeenCalled()
     })
 
-    it('offers the direct button to read-only agents', async () => {
-      enableTranslation(true)
+    it('keeps the same button in every state', async () => {
+      enableTranslation()
+      const state = ref<ReturnType<typeof articleTranslation.translationFor>>()
+      articleTranslation.translationFor = () => state.value
+      articleTranslation.isTranslationActive = () =>
+        state.value?.status === 'pending' || state.value?.status === 'done'
+
+      const wrapper = renderArticleBubbleActionList({})
+      const toggle = await wrapper.findByRole('button', { name: 'Translate article' })
+
+      const expectState = async (next: typeof state.value, name: string) => {
+        state.value = next
+        await waitFor(() => expect(wrapper.getByRole('button', { name })).toBe(toggle))
+        expect(toggle.querySelector('.icon-translate')).toBeInTheDocument()
+      }
+
+      await expectState({ status: 'pending' }, 'Translate article')
+      await expectState({ status: 'done', content: 'Hallo', translated: true }, 'Show original')
+      await expectState({ status: 'error', error: 'Provider down' }, 'Translate article')
+      await expectState(undefined, 'Translate article')
+    })
+
+    it('offers the translate control to read-only agents', async () => {
+      enableTranslation()
 
       const wrapper = renderArticleBubbleActionList({
         editable: false,
@@ -389,7 +525,7 @@ describe('ArticleBubbleActionList', () => {
     })
 
     it('offers nothing to customers', async () => {
-      const store = enableTranslation(true)
+      const store = enableTranslation()
 
       const wrapper = renderArticleBubbleActionList({
         // A ticket the agent has no agent access to is shown in the customer view.
@@ -428,6 +564,68 @@ describe('ArticleBubbleActionList', () => {
       const wrapper = renderArticleBubbleActionList({})
 
       expect(wrapper.queryByRole('button', { name: 'Translate article' })).not.toBeInTheDocument()
+    })
+  })
+
+  describe('quoting a selection', () => {
+    const selection = { text: 'Hello', html: '<p>Hello</p>', selection: null }
+
+    const { notifications, clearAllNotifications } = useNotifications()
+
+    beforeEach(() => {
+      clearAllNotifications()
+      vi.mocked(replyToEmail).mockClear()
+      vi.mocked(getArticleSelection).mockReturnValue(selection)
+    })
+
+    const replyOptions = async () => {
+      const wrapper = renderArticleBubbleActionList()
+
+      await wrapper.events.click(wrapper.getByRole('button', { name: 'Follow up' }))
+
+      return vi.mocked(replyToEmail).mock.calls[0][2]
+    }
+
+    it('hands a selection in an article shown in its original language on to the reply', async () => {
+      const options = await replyOptions()
+
+      expect(options.selection).toEqual(selection)
+      expect(notifications.value).toHaveLength(0)
+    })
+
+    it('drops a selection in an article displayed translated, and warns', async () => {
+      articleTranslation.isTranslationDisplayed = () => true
+
+      const options = await replyOptions()
+
+      expect(options.selection).toBeUndefined()
+      expect(notifications.value).toEqual([
+        expect.objectContaining({
+          type: 'warn',
+          message: 'Translated text cannot be quoted. Show the original to quote it.',
+        }),
+      ])
+    })
+
+    it('does not warn for an action that quotes nothing', async () => {
+      articleTranslation.isTranslationDisplayed = () => true
+
+      const wrapper = renderArticleBubbleActionList()
+
+      await wrapper.events.click(wrapper.getByRole('button', { name: 'Action menu button' }))
+      await wrapper.events.click(await wrapper.findByRole('menuitem', { name: 'Set to internal' }))
+
+      expect(notifications.value).toHaveLength(0)
+    })
+
+    it('does not warn for a translated article nothing is selected in', async () => {
+      articleTranslation.isTranslationDisplayed = () => true
+      vi.mocked(getArticleSelection).mockReturnValue(undefined)
+
+      const options = await replyOptions()
+
+      expect(options.selection).toBeUndefined()
+      expect(notifications.value).toHaveLength(0)
     })
   })
 })

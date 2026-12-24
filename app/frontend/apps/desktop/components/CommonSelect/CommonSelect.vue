@@ -2,21 +2,24 @@
 
 <script setup lang="ts">
 import { type UseElementBoundingReturn, onClickOutside, onKeyDown, useVModel } from '@vueuse/core'
-import { escape } from 'lodash-es'
 import { useTemplateRef } from 'vue'
-import { computed, type ConcreteComponent, nextTick, onUnmounted, ref, type Ref, toRef } from 'vue'
+import {
+  computed,
+  type ConcreteComponent,
+  nextTick,
+  onUnmounted,
+  ref,
+  type Ref,
+  toRef,
+  watch,
+} from 'vue'
 
-import type {
-  MatchedSelectOption,
-  SelectOption,
-  SelectValue,
-} from '#shared/components/CommonSelect/types.ts'
+import type { SelectOption, SelectValue } from '#shared/components/CommonSelect/types.ts'
 import type { AutoCompleteOption } from '#shared/components/Form/fields/FieldAutocomplete/types.ts'
 import { useFocusWhenTyping } from '#shared/composables/useFocusWhenTyping.ts'
 import { useOnEmitter } from '#shared/composables/useOnEmitter.ts'
 import { useTrapTab } from '#shared/composables/useTrapTab.ts'
 import { useTraverseOptions } from '#shared/composables/useTraverseOptions.ts'
-import { i18n } from '#shared/i18n.ts'
 import { useLocaleStore } from '#shared/stores/locale.ts'
 import stopEvent from '#shared/utils/events.ts'
 import testFlags from '#shared/utils/testFlags.ts'
@@ -26,7 +29,10 @@ import { useTransitionCollapse } from '#desktop/composables/useTransitionCollaps
 import { useTransitionConfig } from '#desktop/composables/useTransitionConfig.ts'
 
 import CommonSelectItem from './CommonSelectItem.vue'
+import CommonSelectLoadingRows from './CommonSelectLoadingRows.vue'
+import { useAcceptSelection } from './useAcceptSelection.ts'
 import { useCommonSelect } from './useCommonSelect.ts'
+import { useSelectLoadMore } from './useSelectLoadMore.ts'
 
 import type { CommonSelectInternalInstance, DropdownOptionsAction } from './types.ts'
 import type { Component } from 'vue'
@@ -72,6 +78,13 @@ export interface Props {
   isChildPage?: boolean
   isLoading?: boolean
   isTargetVisible?: boolean
+  /**
+   * More options can be appended to the current ones, `onLoadMore` is called for them as soon
+   *   as the end of the list comes close.
+   */
+  hasMoreOptions?: boolean
+  isLoadingMoreOptions?: boolean
+  onLoadMore?: () => Promise<void>
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -88,6 +101,7 @@ const emit = defineEmits<{
 }>()
 
 const dropdownElement = useTemplateRef('dropdown')
+const listboxElement = useTemplateRef('listbox')
 const localValue = useVModel(props, 'modelValue', emit)
 
 // TODO: do we really want this initial transforming of the value, when it's null?
@@ -105,7 +119,7 @@ let inputElementBounds: UseElementBoundingReturn
 let windowHeight: Ref<number>
 
 const hasDirectionUp = computed(() => {
-  if (!inputElementBounds || !windowHeight) return false
+  if (!inputElementBounds) return false
   return inputElementBounds.y.value > windowHeight.value / 2
 })
 
@@ -219,6 +233,22 @@ defineExpose(exposedInstance)
 
 const OptionComponent = computed<Component>(() => props.optionComponent ?? CommonSelectItem)
 
+const { showsLoadingMore, continueAfterLastOption } = useSelectLoadMore(listboxElement, {
+  optionCount: () => props.options.length,
+  hasMore: () => Boolean(props.hasMoreOptions),
+  isLoadingMore: () => Boolean(props.isLoadingMoreOptions),
+  loadMore: () => props.onLoadMore,
+})
+
+// Another page starts at its top, also when its options are shown at once.
+watch(
+  () => props.isChildPage,
+  () => {
+    if (listboxElement.value) listboxElement.value.scrollTop = 0
+  },
+  { flush: 'post' },
+)
+
 // https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Roles/listbox_role#keyboard_interactions
 useTraverseOptions(dropdownElement, {
   // In grid layout the options are traversed along their rows, wrapping around at the end.
@@ -226,6 +256,7 @@ useTraverseOptions(dropdownElement, {
   // Wrapping around must not land on the actions in the header or on any footer content,
   //   they are not options.
   filterOption: (element) => !props.gridLayout || element.getAttribute('role') === 'option',
+  onNext: continueAfterLastOption,
 })
 
 // - Type-ahead is recommended for all listboxes, especially those with more than seven options
@@ -338,40 +369,6 @@ const selectAll = (focusInput = false) => {
   focusFirstOption()
 }
 
-const highlightedOptions = computed(() =>
-  props.options.map((option) => {
-    let label = option.label || i18n.t('%s (unknown)', option.value.toString())
-
-    // Highlight the matched text within the option label by re-using passed regex match object.
-    //   This approach has several benefits:
-    //   - no repeated regex matching in order to identify matched text
-    //   - support for matched text with accents, in case the search keyword didn't contain them (and vice-versa)
-    if (option.match && option.match[0]) {
-      const labelBeforeMatch = label.slice(0, option.match.index)
-
-      // Do not use the matched text here, instead use part of the original label in the same length.
-      //   This is because the original match does not include accented characters.
-      const labelMatchedText = label.slice(
-        option.match.index,
-        option.match.index + option.match[0].length,
-      )
-
-      const labelAfterMatch = label.slice(option.match.index + option.match[0].length)
-
-      const highlightClasses = option.disabled
-        ? 'bg-blue-200 dark:bg-gray-300'
-        : 'bg-blue-600 dark:bg-blue-900 group-hover:bg-blue-800 group-hover:group-focus:bg-blue-600 dark:group-hover:group-focus:bg-blue-900 group-hover:text-white group-focus:text-black dark:group-focus:text-white group-hover:group-focus:text-black dark:group-hover:group-focus:text-white'
-
-      label = `${escape(labelBeforeMatch)}<span class="${highlightClasses}">${escape(labelMatchedText)}</span>${escape(labelAfterMatch)}`
-    }
-
-    return {
-      ...option,
-      matchedLabel: label,
-    } as MatchedSelectOption
-  }),
-)
-
 const emptyLabelText = computed(() => {
   if (!props.initiallyEmpty) return __('No results found')
   return props.filter ? __('No results found') : props.emptyInitialLabelText
@@ -380,9 +377,20 @@ const emptyLabelText = computed(() => {
 const { transitions } = useTransitionConfig()
 const { collapseEnter, collapseAfterEnter, collapseLeave } = useTransitionCollapse()
 
+const { hasSelection, acceptSelectionAction } = useAcceptSelection(() => props.multiple, localValue)
+
 const dropdownActions = computed(() => {
   return [
     ...(props.actions || []),
+    ...(hasSelection.value
+      ? [
+          {
+            key: 'acceptSelection',
+            ...acceptSelectionAction,
+            onClick: () => closeDropdown(true),
+          },
+        ]
+      : []),
     ...(props.multiple && hasMoreSelectableOptions.value
       ? [
           {
@@ -413,7 +421,7 @@ const goToParentPage = (noFocus?: boolean) => {
 }
 
 const childPageCallback = (option?: AutoCompleteOption, noFocus?: boolean) => {
-  if (option?.children) {
+  if (option?.hasChildren) {
     emit('push', option)
 
     if (noFocus) return
@@ -427,6 +435,10 @@ const childPageCallback = (option?: AutoCompleteOption, noFocus?: boolean) => {
 const goToChildPage = ({ option, noFocus }: { option: AutoCompleteOption; noFocus?: boolean }) => {
   childPageCallback(option, noFocus)
 }
+
+const roundsLastOption = computed(
+  () => !props.gridLayout && !hasDirectionUp.value && !showsLoadingMore.value,
+)
 </script>
 
 <template>
@@ -481,12 +493,14 @@ const goToChildPage = ({ option, noFocus }: { option: AutoCompleteOption; noFocu
               >
                 {{ $t('Back') }}
               </CommonLabel>
-              <div v-if="dropdownActions.length" class="flex grow justify-end gap-2">
+              <!-- A narrow dropdown cuts the actions off rather than wrapping them; the tooltip has the rest. -->
+              <div v-if="dropdownActions.length" class="flex min-w-0 grow justify-end gap-2">
                 <CommonLabel
                   v-for="action of dropdownActions"
                   :key="action.key"
+                  v-tooltip="$t(action.label)"
                   :prefix-icon="action.icon"
-                  class="text-blue-800! focus-visible-app-default hover:text-black! focus-visible:rounded-xs dark:text-blue-800! dark:hover:text-white!"
+                  class="min-w-0 text-blue-800! focus-visible-app-default hover:text-black! focus-visible:rounded-xs dark:text-blue-800! dark:hover:text-white!"
                   size="small"
                   role="button"
                   tabindex="0"
@@ -494,14 +508,16 @@ const goToChildPage = ({ option, noFocus }: { option: AutoCompleteOption; noFocu
                   @keypress.enter.prevent.stop="action.onClick"
                   @keypress.space.prevent.stop="action.onClick"
                 >
-                  {{ $t(action.label) }}
+                  <span class="truncate">{{ $t(action.label) }}</span>
                 </CommonLabel>
               </div>
             </div>
             <div
+              ref="listbox"
               :aria-label="$t('Select…')"
               role="listbox"
               :aria-multiselectable="multiple"
+              :aria-busy="isLoadingMoreOptions || undefined"
               tabindex="-1"
               class="w-full overflow-y-auto"
             >
@@ -509,7 +525,7 @@ const goToChildPage = ({ option, noFocus }: { option: AutoCompleteOption; noFocu
                 <div v-if="options.length" role="none" :class="{ 'flex flex-wrap': gridLayout }">
                   <component
                     :is="OptionComponent"
-                    v-for="option in filter ? highlightedOptions : options"
+                    v-for="option in options"
                     :key="String(option.value)"
                     :class="{
                       'first:rounded-t-lg':
@@ -518,7 +534,7 @@ const goToChildPage = ({ option, noFocus }: { option: AutoCompleteOption; noFocu
                         !isChildPage &&
                         !dropdownActions.length &&
                         (!multiple || !hasMoreSelectableOptions),
-                      'last:rounded-b-lg': !gridLayout && !hasDirectionUp,
+                      'last:rounded-b-lg': roundsLastOption,
                     }"
                     :selected="isCurrentValue(option.value)"
                     :multiple="multiple"
@@ -531,7 +547,7 @@ const goToChildPage = ({ option, noFocus }: { option: AutoCompleteOption; noFocu
                   />
                 </div>
 
-                <div v-else-if="isLoading" class="px-2.5 py-2.5">
+                <div v-else-if="isLoading" class="p-2.5">
                   <CommonLoader class="w-full" size="small" loading />
                 </div>
                 <CommonSelectItem
@@ -545,6 +561,8 @@ const goToChildPage = ({ option, noFocus }: { option: AutoCompleteOption; noFocu
                   no-interaction
                 />
               </Transition>
+
+              <CommonSelectLoadingRows v-if="showsLoadingMore" />
 
               <slot name="footer" />
             </div>

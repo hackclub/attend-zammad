@@ -37,14 +37,54 @@ RSpec.describe 'User Access token', authenticated_as: :user, type: :request do
     end
   end
 
+  describe 'GET /user_access_token/exists' do
+    it 'tells whether the user has tokens', :aggregate_failures do
+      allow(Service::User::AccessToken::Exists)
+        .to receive(:execute)
+        .and_call_original
+
+      get '/api/v1/user_access_token/exists'
+
+      expect(json_response).to eq('exists' => true)
+      expect(Service::User::AccessToken::Exists).to have_received(:execute)
+    end
+
+    context 'without the permission to manage tokens' do
+      let(:user) { create(:agent, roles: [create(:role, permission_names: %w[ticket.agent user_preferences.password])]) }
+
+      it 'tells whether the user has tokens' do
+        get '/api/v1/user_access_token/exists'
+
+        expect(json_response).to eq('exists' => true)
+      end
+
+      it 'keeps the list of tokens forbidden' do
+        get '/api/v1/user_access_token'
+
+        expect(response).to have_http_status(:forbidden)
+      end
+    end
+
+    context 'without the permission to change the password' do
+      let(:user) { create(:agent, roles: [create(:role, permission_names: %w[ticket.agent])]) }
+
+      it 'is forbidden' do
+        get '/api/v1/user_access_token/exists'
+
+        expect(response).to have_http_status(:forbidden)
+      end
+    end
+  end
+
   describe 'POST /user_access_token' do
     before { Setting.set('api_token_access', enabled) }
 
     context 'when token access is enabled' do
       let(:enabled) { true }
 
-      it 'checks if name is present' do
-        post '/api/v1/user_access_token', params: { name: '', permission: %w[ticket.agent] }, as: :json
+      it 'checks if name is present', :aggregate_failures do
+        expect { post '/api/v1/user_access_token', params: { name: '', permission: %w[ticket.agent] }, as: :json }
+          .not_to change(Token, :count)
         expect(response).to have_http_status(:unprocessable_content)
       end
 
@@ -69,8 +109,9 @@ RSpec.describe 'User Access token', authenticated_as: :user, type: :request do
     context 'when token access is disabled' do
       let(:enabled) { false }
 
-      it 'throws error' do
-        post '/api/v1/user_access_token', params: {}, as: :json
+      it 'throws error', :aggregate_failures do
+        expect { post '/api/v1/user_access_token', params: { name: 'test', permission: %w[ticket.agent] }, as: :json }
+          .not_to change(Token, :count)
         expect(response).to have_http_status(:unprocessable_content)
       end
     end

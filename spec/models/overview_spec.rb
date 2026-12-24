@@ -24,6 +24,12 @@ RSpec.describe Overview, type: :model do
   it_behaves_like 'Association clears cache', association: :roles
   it_behaves_like 'Association clears cache', association: :users
 
+  describe 'validation' do
+    subject { build(:overview) }
+
+    it { is_expected.to validate_presence_of(:roles) }
+  end
+
   context 'link generation' do
 
     it 'generates from name' do
@@ -93,6 +99,32 @@ RSpec.describe Overview, type: :model do
       expect(overviews.second).to eq(overview3.id)
       expect(overviews.third).to eq(overview2.id)
     end
+
+    context 'when the prios have gaps' do
+      let!(:overviews) { [20, 84, 85, 90, 120].map { |prio| create(:overview, prio: prio) } }
+
+      def prios
+        overviews.map { |overview| overview.reload.prio }
+      end
+
+      it 'keeps the prio of all other overviews if the new prio is free' do
+        overviews.fourth.update!(prio: 105)
+
+        expect(prios).to eq([20, 84, 85, 105, 120])
+      end
+
+      it 'moves only the overview that has the new prio' do
+        overviews.fourth.update!(prio: 120)
+
+        expect(prios).to eq([20, 84, 85, 120, 119])
+      end
+
+      it 'moves the following overviews until a free prio is reached' do
+        overviews.fifth.update!(prio: 84)
+
+        expect(prios).to eq([20, 85, 86, 90, 84])
+      end
+    end
   end
 
   describe '#fill_prio' do
@@ -128,6 +160,26 @@ RSpec.describe Overview, type: :model do
   describe 'Make conditions AND/OR and thus enable several conditions of same type #2185' do
     it 'does create overviews with the expert structure' do
       expect { create(:overview, :condition_expert) }.not_to raise_error
+    end
+  end
+
+  describe 'order direction validation', :aggregate_failures do
+    it 'accepts ASC and DESC (case-insensitive)' do
+      expect(build(:overview, order: { by: 'created_at', direction: 'ASC' }, group_direction: 'desc')).to be_valid
+    end
+
+    it 'rejects a malicious order direction' do
+      overview = build(:overview, order: { by: 'created_at', direction: "DESC, (SELECT CAST('x' AS integer))" })
+
+      expect(overview).not_to be_valid
+      expect(overview.errors.full_messages.join).to include('Invalid order direction')
+    end
+
+    it 'rejects a malicious group direction' do
+      overview = build(:overview, group_direction: 'ASC; DROP TABLE tickets')
+
+      expect(overview).not_to be_valid
+      expect(overview.errors.full_messages.join).to include('Invalid order direction')
     end
   end
 

@@ -1,9 +1,11 @@
 query locales($onlyActive: Boolean = false) {
   locales(onlyActive: $onlyActive) {
+    id
     locale
     alias
     name
     dir
     active
+    language
   }
 }

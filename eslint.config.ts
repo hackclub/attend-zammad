@@ -5,6 +5,7 @@ import path from 'path'
 
 import { defineConfigWithVueTs, vueTsConfigs } from '@vue/eslint-config-typescript'
 import { globalIgnores } from 'eslint/config'
+import betterTailwindcss from 'eslint-plugin-better-tailwindcss'
 // @ts-ignore
 import importPlugin from 'eslint-plugin-import-x'
 import eslintConfigPrettier from 'eslint-config-prettier'
@@ -19,6 +20,13 @@ const mobilePagesFolder = fs.readdirSync(mobilePagesDir)
 
 const desktopPagesDir = path.resolve(__dirname, 'app/frontend/apps/desktop/pages')
 const desktopPagesFolder = fs.readdirSync(desktopPagesDir)
+
+const testFiles = [
+  'app/frontend/tests/**',
+  'app/frontend/**/__tests__/**',
+  'app/frontend/**/*.spec.*',
+  '.eslint-plugin-zammad/**',
+]
 
 export default defineConfigWithVueTs(
   {
@@ -37,6 +45,8 @@ export default defineConfigWithVueTs(
     'app/frontend/build/mocksGraphqlPlugin.js',
     'app/frontend/build/graphqlDocumentExtensions/transform.js',
     'app/frontend/build/graphqlDocumentExtensions/mergeDocument.js',
+    'app/frontend/build/graphqlRequiredIdSelection/*.js',
+    'app/frontend/build/vueApolloV5Plugin.js',
     '.eslint-plugin-zammad/lib/index.js',
     '.eslint-plugin-zammad/tests/**/*.js',
     'public/assets/tests/**/*.js',
@@ -57,6 +67,54 @@ export default defineConfigWithVueTs(
       'zammad/zammad-detect-translatable-string': 'error',
       'zammad/zammad-tailwind-ltr': 'error',
       'zammad/zammad-symbol-description': 'error',
+    },
+  },
+
+  {
+    name: 'app/tailwindcss',
+    files: ['app/frontend/**/*.{js,ts,vue}'],
+    ignores: testFiles,
+    plugins: betterTailwindcss.configs.recommended.plugins,
+    rules: {
+      ...betterTailwindcss.configs.recommended.rules,
+      // Conflicts with the `printWidth` of oxfmt.
+      'better-tailwindcss/enforce-consistent-line-wrapping': 'off',
+      'better-tailwindcss/enforce-canonical-classes': 'error',
+      'better-tailwindcss/no-unknown-classes': [
+        'error',
+        {
+          // Custom classes for stylesheets, scoped styles, scripts and tests.
+          ignore: [
+            '^[A-Z][A-Za-z]*$',
+            '^(avatar-selected|border-shadow-b|bottom-navigation|color-indicator|content|cropper)$',
+            '^(draggable|editor-action-popover|editor-overflow-popover|field-autocomplete-dialog)$',
+            '^(file-list|form-group-half-size-fields|formkit-link|icon|indicator)$',
+            '^(inner-article-body|left|line-more)$',
+            '^(line-more-wrapper|line-new|entity-attributes?|entity-attribute-spanned-column)$',
+            '^(popover|print-area|progress-bar|select-dialog|select-overlay|show-action-bar)$',
+            '^(select-scroll-shadows(--alt|--base)?|(bottom|show|top)-gradient)$',
+            '^(ticket-detail-grid-full|vip|window|wrapper)$',
+          ],
+        },
+      ],
+    },
+    settings: {
+      // Shared code is checked against the desktop stylesheet.
+      'better-tailwindcss': {
+        // Editors may run ESLint from a subdirectory, which breaks the relative entry points.
+        cwd: __dirname,
+        entryPoint: 'app/frontend/apps/desktop/styles/main.css',
+      },
+    },
+  },
+
+  {
+    name: 'app/tailwindcss/mobile',
+    files: ['app/frontend/apps/mobile/**'],
+    settings: {
+      'better-tailwindcss': {
+        entryPoint: 'app/frontend/apps/mobile/styles/main.css',
+      },
     },
   },
 
@@ -82,6 +140,18 @@ export default defineConfigWithVueTs(
       'vue/v-slot-style': ['error', 'shorthand'],
       'vue/custom-event-name-casing': ['error', 'kebab-case', { ignores: ['/^update:/'] }],
       'vue/attribute-hyphenation': 'error',
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'vue',
+              importNames: ['reactive'],
+              message: 'Declare reactive state with ref(), also for objects, maps and sets.',
+            },
+          ],
+        },
+      ],
     },
   },
 
@@ -110,6 +180,23 @@ export default defineConfigWithVueTs(
             {
               target: './app/frontend/apps/mobile',
               from: './app/frontend/apps/desktop',
+            },
+            // The chat widget runs on other websites and is built on its own, without the apps.
+            {
+              target: './app/frontend/apps/chat-widget',
+              from: [
+                './app/frontend/shared',
+                './app/frontend/apps/desktop',
+                './app/frontend/apps/mobile',
+              ],
+            },
+            {
+              target: [
+                './app/frontend/shared',
+                './app/frontend/apps/desktop',
+                './app/frontend/apps/mobile',
+              ],
+              from: './app/frontend/apps/chat-widget',
             },
             // restrict imports between different pages folder
             ...mobilePagesFolder.map((page) => {
@@ -143,11 +230,6 @@ export default defineConfigWithVueTs(
           pathGroups: [
             {
               pattern: '#tests/**',
-              group: 'internal',
-              position: 'before',
-            },
-            {
-              pattern: '#cy/**',
               group: 'internal',
               position: 'before',
             },
@@ -204,17 +286,33 @@ export default defineConfigWithVueTs(
   },
 
   {
+    name: 'app/override/chat-widget',
+    files: ['app/frontend/apps/chat-widget/**'],
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        {
+          name: '__',
+          message: 'Import __ from i18n.ts: the global of the apps does not exist on a website.',
+        },
+      ],
+    },
+  },
+
+  {
     name: 'app/override/tests',
-    files: [
-      'app/frontend/tests/**',
-      'app/frontend/**/__tests__/**',
-      'app/frontend/**/*.spec.*',
-      'app/frontend/cypress/**',
-      '.eslint-plugin-zammad/**',
-    ],
+    files: testFiles,
     rules: {
       'zammad/zammad-tailwind-ltr': 'off',
       'zammad/zammad-detect-translatable-string': 'off',
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'MemberExpression[property.name=/^toHaveClass(es)?$/]',
+          message:
+            'Assert what the user perceives (role, accessible name, text, state) instead of CSS classes.',
+        },
+      ],
     },
   },
 

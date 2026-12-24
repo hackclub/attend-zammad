@@ -87,7 +87,7 @@ const actionItems = computed(() =>
   >
     <CommonPopoverMenu v-if="modelValue" :popover="popover" :items="items">
       <template v-for="(item, index) in items" :key="item.key" #[`item-${item.key}`]>
-        <div class="group flex grow cursor-pointer items-center">
+        <div class="group flex min-w-0 grow cursor-pointer items-center">
           <CommonPopoverMenuItem
             class="flex grow items-center gap-2 p-2.5 focus-visible-app-default focus-visible:-outline-offset-1!"
             :class="{
@@ -99,6 +99,7 @@ const actionItems = computed(() =>
             :link="item.link"
             :icon="item.icon"
             :label-placeholder="item.labelPlaceholder"
+            :keyboard-shortcut="item.keyboardShortcut"
             role="checkbox"
             :aria-checked="modelValue.key === item.key"
             @click="handleSelectRadio(item)"
@@ -123,8 +124,7 @@ const actionItems = computed(() =>
         v-bind="$attrs"
         class="group"
         :class="{
-          'hover:bg-blue-600! hover:text-black dark:hover:bg-blue-900! dark:hover:text-white':
-            !isOpen,
+          'hover:bg-blue-600! hover:text-contrast dark:hover:bg-blue-900!': !isOpen,
           'bg-blue-800! text-white! outline! outline-offset-1! outline-blue-800! hover:bg-blue-800!':
             isOpen,
         }"
@@ -139,10 +139,10 @@ const actionItems = computed(() =>
           <CommonIcon
             size="small"
             decorative
-            class="pointer-events-none shrink-0 text-stone-200 dark:text-neutral-500 dark:group-hover:text-white"
+            class="pointer-events-none shrink-0 text-muted dark:group-hover:text-white"
             :class="{
               'text-white dark:text-white': isOpen,
-              'group-hover:text-black dark:group-hover:text-white': !isOpen,
+              'group-hover:text-contrast': !isOpen,
             }"
             name="chevron-up"
           />

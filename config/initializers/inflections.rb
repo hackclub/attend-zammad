@@ -33,4 +33,8 @@ ActiveSupport::Inflector.inflections(:en) do |inflect|
   inflect.acronym 'VectorDB'
   inflect.acronym 'OCR'
   inflect.acronym 'DeepL'
+  inflect.acronym 'MCP'
+  inflect.acronym 'OAuth'
+  inflect.acronym 'GIF'
+  inflect.acronym 'HVE'
 end

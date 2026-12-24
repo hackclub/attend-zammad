@@ -2,6 +2,8 @@
 
 require 'rails_helper'
 
+# The query inherits from Gql::Queries::AutocompleteSearch::User, whose arguments and payload are
+#   covered in user_spec.rb — this covers only what it changes: agents are found, customers are not.
 RSpec.describe Gql::Queries::AutocompleteSearch::Agent, authenticated_as: :agent, type: :graphql do
 
   context 'when searching for agents' do
@@ -23,19 +25,37 @@ RSpec.describe Gql::Queries::AutocompleteSearch::Agent, authenticated_as: :agent
         }
       QUERY
     end
-    let(:variables)    { { input: { query: query_string, limit: limit, exceptInternalId: except } } }
-    let(:query_string) { agents.last.lastname }
-    let(:limit)        { nil }
-    let(:except)       { nil }
+    let(:variables)       { { input: { query: query_string, limit: limit, exceptInternalId: except, organizationId: organization_id }.compact } }
+    let(:query_string)    { agents.last.lastname }
+    let(:limit)           { nil }
+    let(:except)          { nil }
+    let(:organization_id) { nil }
 
     before do
       agents && customers
       gql.execute(query, variables: variables)
     end
 
+    context 'when limited to the members of an organization' do
+      let(:organization)    { create(:organization) }
+      let(:organization_id) { gql.id(organization) }
+      let(:agents) do
+        [
+          create(:agent, lastname: 'AutocompleteSearch', organization:),
+          create(:agent, lastname: 'AutocompleteSearch', organization: create(:organization), organizations: [organization]),
+          create(:agent, lastname: 'AutocompleteSearch'),
+        ]
+      end
+      let(:customers) { create_list(:customer, 1, lastname: 'AutocompleteSearch', organization:) } # must not be found
+
+      it 'finds its agents only' do
+        expect(gql.result.data.pluck('value')).to contain_exactly(agents.first.id, agents.second.id)
+      end
+    end
+
     context 'without limit' do
-      it 'finds all agents' do
-        expect(gql.result.data.length).to eq(agents.length)
+      it 'finds the agents but no customers' do
+        expect(gql.result.data.pluck('value')).to match_array(agents.map(&:id))
       end
     end
 
@@ -44,65 +64,6 @@ RSpec.describe Gql::Queries::AutocompleteSearch::Agent, authenticated_as: :agent
 
       it 'respects the limit' do
         expect(gql.result.data.length).to eq(limit)
-      end
-    end
-
-    context 'with exact search' do
-      let(:first_user_payload) do
-        {
-          'value'              => agents.first.id,
-          'label'              => agents.first.fullname,
-          'labelPlaceholder'   => nil,
-          'heading'            => nil,
-          'headingPlaceholder' => nil,
-          'icon'               => nil,
-          'disabled'           => nil,
-        }
-      end
-      let(:query_string) { agents.first.login }
-
-      it 'has data' do
-        expect(gql.result.data).to include(first_user_payload)
-      end
-    end
-
-    context 'when sending an empty search string' do
-      let(:query_string) { '   ' }
-
-      it 'returns nothing' do
-        expect(gql.result.data.length).to eq(0)
-      end
-    end
-
-    context 'when a specific agent is excepted' do
-      let(:except) { agents.first.id }
-
-      let(:second_user_payload) do
-        {
-          'value'              => agents.second.id,
-          'label'              => agents.second.fullname,
-          'labelPlaceholder'   => nil,
-          'heading'            => nil,
-          'headingPlaceholder' => nil,
-          'icon'               => nil,
-          'disabled'           => nil,
-        }
-      end
-
-      let(:third_user_payload) do
-        {
-          'value'              => agents.third.id,
-          'label'              => agents.third.fullname,
-          'labelPlaceholder'   => nil,
-          'heading'            => nil,
-          'headingPlaceholder' => nil,
-          'icon'               => nil,
-          'disabled'           => nil,
-        }
-      end
-
-      it 'filters out provided agent' do
-        expect(gql.result.data).to eq([third_user_payload, second_user_payload])
       end
     end
 

@@ -335,6 +335,32 @@ RSpec.describe 'Ticket::PerformChanges', :aggregate_failures do
       expect { object.perform_changes(performable, 'trigger', object, User.first) }
         .to change(object, :destroyed?).to(true)
     end
+
+    context 'when the perform hash also contains notifications and articles' do
+      let(:perform) do
+        {
+          'ticket.action'        => { 'value' => 'delete' },
+          'notification.email'   => {
+            'recipient' => 'ticket_customer',
+            'subject'   => 'Ticket deleted',
+            'body'      => "Ticket \#{created_article.ticket_id} (\#{created_article.subject}) was deleted.",
+          },
+          'notification.webhook' => { 'webhook_id' => create(:webhook).id.to_s },
+          'article.note'         => { 'subject' => 'Deleted', 'body' => 'Deleted', 'internal' => 'true' },
+        }
+      end
+
+      it 'deletes the ticket without creating articles' do
+        expect { object.perform_changes(performable, 'trigger', object, User.first) }
+          .to change(object, :destroyed?).to(true)
+          .and not_change(Ticket::Article, :count)
+      end
+
+      it 'does not enqueue webhook jobs', performs_jobs: true do
+        expect { object.perform_changes(performable, 'trigger', object, User.first) }
+          .not_to change { enqueued_jobs.count { |job| job[:job] == TriggerWebhookJob } }
+      end
+    end
   end
 
   context 'with a "notification.email" trigger' do
@@ -370,12 +396,12 @@ RSpec.describe 'Ticket::PerformChanges', :aggregate_failures do
 
         if article.nil?
           last_article = all_articles.last
-          last_internal_article = all_articles.reverse.find(&:internal?)
-          last_external_article = all_articles.reverse.find { |a| !a.internal? }
+          last_internal_article = all_articles.to_a.rfind(&:internal?)
+          last_external_article = all_articles.to_a.rfind { |a| !a.internal? }
         else
           last_article = article
-          last_internal_article = article.internal? ? article : all_articles.reverse.find(&:internal?)
-          last_external_article = article.internal? ? all_articles.reverse.find { |a| !a.internal? } : article
+          last_internal_article = article.internal? ? article : all_articles.to_a.rfind(&:internal?)
+          last_external_article = article.internal? ? all_articles.to_a.rfind { |a| !a.internal? } : article
         end
 
         {
@@ -439,6 +465,117 @@ RSpec.describe 'Ticket::PerformChanges', :aggregate_failures do
 
         # no specific email content awaiting needed, since we do not expect to receive any mail (what ever it is) at the point
         expect(NotificationFactory::Mailer).not_to have_received(:template)
+      end
+    end
+
+    context 'when the address of the last sender has uppercase letters' do
+      let(:sender_address) { 'Notify+AbCdEf@Example.com' }
+      let(:recipient)      { 'article_last_sender' }
+      let!(:article)       { create(:ticket_article, ticket: object, from: "Platform <#{sender_address}>") }
+      let(:trigger) do
+        build(:trigger,
+              perform: {
+                'notification.email' => {
+                  body:      'Sample notification',
+                  recipient: recipient,
+                  subject:   'Sample subject'
+                }
+              })
+      end
+
+      before do
+        object.group.update(email_address: create(:email_address))
+      end
+
+      it 'sends the notification to the address as it was written' do
+        expect { object.perform_changes(trigger, 'trigger', { article_id: article.id }, 1) }
+          .to change { object.articles.reload.count }.by(1)
+
+        expect(object.articles.last).to have_attributes(to: sender_address)
+      end
+
+      context 'when the sender line cannot be parsed as an address list' do
+        let!(:article) { create(:ticket_article, ticket: object, from: "invalid sender, realname <#{sender_address}>") }
+
+        it 'sends the notification to the address as it was written' do
+          object.perform_changes(trigger, 'trigger', { article_id: article.id }, 1)
+
+          expect(object.articles.reload.last).to have_attributes(to: sender_address)
+        end
+      end
+
+      context 'when the customer has the same address' do
+        let(:recipient) { %w[article_last_sender ticket_customer] }
+
+        before do
+          object.customer.update!(email: sender_address)
+        end
+
+        it 'sends the notification to the address once' do
+          object.perform_changes(trigger, 'trigger', { article_id: article.id }, 1)
+
+          expect(object.articles.reload.last).to have_attributes(to: sender_address)
+        end
+
+        context 'when the customer comes first in the recipient list' do
+          let(:recipient) { %w[ticket_customer article_last_sender] }
+
+          it 'sends the notification once to the address as it was written' do
+            object.perform_changes(trigger, 'trigger', { article_id: article.id }, 1)
+
+            expect(object.articles.reload.last).to have_attributes(to: sender_address)
+          end
+        end
+      end
+
+      context 'when another recipient has an address that only matches in a Unicode case fold' do
+        let(:sender_address) { 'info@straße.de' }
+        let(:recipient)      { %w[article_last_sender ticket_customer] }
+
+        before do
+          object.customer.update!(email: 'info@strasse.de')
+        end
+
+        it 'sends the notification to both addresses' do
+          object.perform_changes(trigger, 'trigger', { article_id: article.id }, 1)
+
+          expect(object.articles.reload.last).to have_attributes(to: 'info@straße.de, info@strasse.de')
+        end
+      end
+
+      context 'when the address is a system address' do
+        before do
+          create(:email_address, email: sender_address.downcase)
+        end
+
+        it 'sends no notification' do
+          expect { object.perform_changes(trigger, 'trigger', { article_id: article.id }, 1) }
+            .not_to change { object.articles.reload.count }
+        end
+      end
+
+      context 'when mail delivery to the user of the address failed' do
+        before do
+          create(:customer, email: sender_address, preferences: { mail_delivery_failed: true, mail_delivery_failed_data: 1.second.ago })
+        end
+
+        it 'sends no notification' do
+          expect { object.perform_changes(trigger, 'trigger', { article_id: article.id }, 1) }
+            .not_to change { object.articles.reload.count }
+        end
+      end
+
+      context 'when the loop protection limit is reached by notifications to the lowercased address' do
+        before do
+          Setting.set('ticket_trigger_loop_protection_articles_per_ticket', { 10 => 1 })
+
+          create(:ticket_article, ticket: object, sender_name: 'System', type_name: 'email', to: sender_address.downcase)
+        end
+
+        it 'sends no notification' do
+          expect { object.perform_changes(trigger, 'trigger', { article_id: article.id }, 1) }
+            .not_to change { object.articles.reload.count }
+        end
       end
     end
   end
@@ -804,6 +941,121 @@ RSpec.describe 'Ticket::PerformChanges', :aggregate_failures do
           internal: true,
         )
       end
+    end
+  end
+
+  context 'with a "checklist.add_from_template" trigger', current_user_id: 1 do
+    let(:template) { create(:checklist_template, items: ['Template item 1', 'Template item 2']) }
+
+    let(:perform) do
+      { 'checklist.add_from_template' => { 'checklist_template_id' => template.id.to_s } }
+    end
+
+    before { allow(Rails.logger).to receive(:info).and_call_original }
+
+    it 'creates a checklist from the template' do
+      object.perform_changes(performable, 'trigger', object, 1)
+
+      expect(object.reload.checklist).to have_attributes(name: template.name, created_by_id: 1)
+      expect(object.checklist.sorted_items.map(&:text)).to eq(['Template item 1', 'Template item 2'])
+    end
+
+    it 'lists the checklist changes under the trigger in the history (#6621)' do
+      object.perform_changes(performable, 'trigger', object, 1)
+
+      expect(History.where(related_o_id: object.id).or(History.where(o_id: object.id, history_attribute: History::Attribute.where(name: 'checklist'))))
+        .to contain_exactly(
+          have_attributes(history_object: have_attributes(name: 'Checklist'), value_to: template.name, sourceable: performable),
+          have_attributes(history_object: have_attributes(name: 'Ticket'), value_to: template.name, sourceable: performable),
+          have_attributes(history_object: have_attributes(name: 'Checklist::Item'), value_to: 'Template item 1', sourceable: performable),
+          have_attributes(history_object: have_attributes(name: 'Checklist::Item'), value_to: 'Template item 2', sourceable: performable),
+        )
+    end
+
+    context 'when the ticket already has a checklist' do
+      let(:checklist) { create(:checklist, name: 'Existing checklist', item_count: 1, ticket: object) }
+
+      before { checklist }
+
+      it 'appends the template items to the existing checklist' do
+        object.perform_changes(performable, 'trigger', object, 1)
+
+        expect(object.reload.checklist).to have_attributes(id: checklist.id, name: 'Existing checklist')
+        expect(object.checklist.sorted_items.map(&:text).last(2)).to eq(['Template item 1', 'Template item 2'])
+        expect(object.checklist.items.count).to eq(3)
+      end
+
+      it 'lists the added items under the trigger in the history (#6621)' do
+        object.perform_changes(performable, 'trigger', object, 1)
+
+        expect(History.where(related_o_id: object.id, history_object: History::Object.where(name: 'Checklist::Item')).last(2))
+          .to contain_exactly(
+            have_attributes(value_to: 'Template item 1', sourceable: performable),
+            have_attributes(value_to: 'Template item 2', sourceable: performable),
+          )
+      end
+    end
+
+    shared_examples 'skipping the action' do
+      it 'adds no checklist items and logs the reason' do
+        expect { object.perform_changes(performable, 'trigger', object, 1) }
+          .to not_change(Checklist, :count)
+          .and not_change(Checklist::Item, :count)
+
+        expect(Rails.logger)
+          .to have_received(:info)
+          .with("Skip checklist template for Ticket/#{object.id} from trigger (#{performable.name}/#{performable.id}): #{skip_reason}")
+      end
+    end
+
+    context 'when the checklist feature is disabled' do
+      let(:skip_reason) { 'checklist feature is disabled' }
+
+      before { Setting.set('checklist', false) }
+
+      include_examples 'skipping the action'
+    end
+
+    context 'when the template does not exist' do
+      let(:skip_reason) { "checklist template #{template.id} not found" }
+
+      before { template.destroy! }
+
+      include_examples 'skipping the action'
+    end
+
+    context 'when the template is inactive' do
+      let(:skip_reason) { 'Checklist template must be active to use as a checklist starting point.' }
+
+      before { template.update!(active: false) }
+
+      include_examples 'skipping the action'
+    end
+
+    context 'when the template items do not fit into the item limit' do
+      let(:template)    { create(:checklist_template, item_count: 99) }
+      let(:skip_reason) { 'Checklist items are limited to 100 items per checklist.' }
+
+      before { create(:checklist, item_count: 2, ticket: object) }
+
+      include_examples 'skipping the action'
+    end
+
+    # The checklist is written before the ticket is saved with it, so the ticket's own validation
+    #   fails after the checklist exists and a bare rescue would keep that checklist. The refreshed
+    #   ticket carries no in-memory changes, so its rejection is injected.
+    context 'when the ticket fails its own validation while the checklist is written' do
+      let(:skip_reason) { 'Validation failed: rejected the checklist' }
+
+      before do
+        allow(object).to receive(:valid?) do
+          object.errors.clear
+          object.errors.add(:base, 'rejected the checklist')
+          false
+        end
+      end
+
+      include_examples 'skipping the action'
     end
   end
 

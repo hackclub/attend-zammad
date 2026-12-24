@@ -4,11 +4,13 @@
 import { nextTick, computed } from 'vue'
 import { useRouter } from 'vue-router'
 
+import { useKeyboardShortcutHints } from '#shared/composables/useKeyboardShortcut/useKeyboardShortcutHint.ts'
 import { useSessionStore } from '#shared/stores/session.ts'
 import emitter from '#shared/utils/emitter.ts'
 
 import CommonSectionCollapse from '#desktop/components/CommonSectionCollapse/CommonSectionCollapse.vue'
 import {
+  navigationIconButtonClass,
   navigationItemClass,
   navigationItemHighlightClass,
 } from '#desktop/components/PageNavigation/navigationItemClasses.ts'
@@ -34,6 +36,8 @@ const router = useRouter()
 const { hasPermission } = useSessionStore()
 
 const { toggleSidebar } = useSidebarDisplay(SidebarName.Primary)
+
+const { attributeOf: keyboardShortcutAttributeOf } = useKeyboardShortcutHints()
 
 const openSearch = () => {
   toggleSidebar(false)
@@ -75,7 +79,8 @@ const isRouteActive = (name: string) =>
               <CommonButton
                 v-if="collapsed"
                 v-tooltip="$t('Open quick search')"
-                class="shrink-0 text-neutral-400 hover:outline-blue-900"
+                :aria-keyshortcuts="keyboardShortcutAttributeOf('search')"
+                class="shrink-0 text-neutral-400! hover:outline-blue-900"
                 size="large"
                 variant="neutral"
                 icon="search"
@@ -85,7 +90,7 @@ const isRouteActive = (name: string) =>
             <li
               v-for="item in permittedItems"
               :key="item.type === 'group' ? item.group.key : item.route.path"
-              class="flex"
+              class="flex empty:hidden"
               :class="collapsed ? 'justify-center' : 'not-last:mb-1.5'"
             >
               <PageNavigationGroup
@@ -94,10 +99,18 @@ const isRouteActive = (name: string) =>
                 :routes="item.routes"
                 :collapsed="collapsed"
               />
+              <component
+                :is="item.route.meta.navigationItemComponent"
+                v-else-if="item.route.meta.navigationItemComponent"
+                :route="item.route"
+                :collapsed="collapsed"
+                :active="isRouteActive(item.route.name)"
+              />
               <CommonButton
                 v-else-if="collapsed"
                 v-tooltip="$t(item.route.meta.title)"
-                class="shrink-0 text-neutral-400 focus-visible-app-default hover:outline-blue-900"
+                :aria-keyshortcuts="keyboardShortcutAttributeOf(item.route.meta.keyboardShortcut)"
+                :class="navigationIconButtonClass"
                 size="large"
                 variant="neutral"
                 :icon="item.route.meta.icon"
@@ -111,6 +124,7 @@ const isRouteActive = (name: string) =>
                   { [navigationItemHighlightClass]: isRouteActive(item.route.name) },
                 ]"
                 :link="item.route.path.replace(/\/:\w+/, '')"
+                :aria-keyshortcuts="keyboardShortcutAttributeOf(item.route.meta.keyboardShortcut)"
                 :exact-active-class="`w-full ${navigationItemHighlightClass}`"
                 internal
               >

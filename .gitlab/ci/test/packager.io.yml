@@ -3,6 +3,9 @@
   stage: test
   extends:
     - .no_artifact_dependencies
+  needs:
+    - !reference [.needs, lint]
+  timeout: 30 minutes
   interruptible: false
   allow_failure: true
   retry: 2
@@ -16,8 +19,6 @@
       when: on_success
     - when: never
   services: []
-  cache: []
-  before_script: []
   script:
     - .gitlab/packager.io/run_scenarios.sh
   after_script:
@@ -27,4 +28,4 @@ packager.io:
   extends: [.packager.io]
   parallel:
     matrix:
-      - DISTRO: [debian-12, debian-13, ubuntu-22.04, ubuntu-24.04, ubuntu-26.04, rhel-9, rhel-10, sles-15, sles-16.0]
+      - DISTRO: [debian-12, debian-13, ubuntu-22.04, ubuntu-24.04, ubuntu-26.04, rhel-9, rhel-10, sles-15.7, sles-16.1]

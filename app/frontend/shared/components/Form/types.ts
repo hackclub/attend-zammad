@@ -1,7 +1,7 @@
 // Copyright (C) 2012-2026 Zammad Foundation, https://zammad-foundation.org/
 
-import type { Sizes } from '#shared/components/CommonIcon/types.ts'
-import type { EnumObjectManagerObjects, FormUpdaterQuery } from '#shared/graphql/types.ts'
+import type { EntityName } from '#shared/entities/useEntity.ts'
+import type { FormUpdaterQuery } from '#shared/graphql/types.ts'
 import type { EntityObject } from '#shared/types/entity.ts'
 import type { FormUpdaterOptions } from '#shared/types/form.ts'
 import type { ObjectLike } from '#shared/types/utils.ts'
@@ -56,7 +56,6 @@ export interface FormSchemaField {
   show?: boolean
   relation?: {
     type: string
-    filterIds?: number[]
   }
   updateFields?: boolean
   triggerFormUpdater?: boolean
@@ -129,14 +128,14 @@ export interface FormSchemaDOMElement extends FormSchemaLayoutBase {
   attrs?: FormKitSchemaAttributes
 }
 
-export interface FormSchemaFieldsForObjectAttributeScreen {
+export interface FormSchemaFieldsForEntityAttributeScreen {
   screen: string
-  object: EnumObjectManagerObjects
+  entity: EntityName
 }
 
-export type FormSchemaFieldObjectAttribute = SetRequired<Partial<FormSchemaField>, 'name'> & {
+export type FormSchemaFieldEntityAttribute = SetRequired<Partial<FormSchemaField>, 'name'> & {
   screen?: string
-  object: EnumObjectManagerObjects
+  entity: EntityName
 }
 
 export type FormSchemaLayout = FormSchemaComponent | FormSchemaDOMElement
@@ -145,8 +144,8 @@ export type FormSchemaNodeWithChildren = (FormSchemaLayout | FormSchemaGroupOrLi
   children:
     | (
         | FormSchemaField
-        | FormSchemaFieldObjectAttribute
-        | FormSchemaFieldsForObjectAttributeScreen
+        | FormSchemaFieldEntityAttribute
+        | FormSchemaFieldsForEntityAttributeScreen
         | FormSchemaNodeWithChildren
         | string
       )[]
@@ -157,8 +156,8 @@ export type FormSchemaNodeWithChildren = (FormSchemaLayout | FormSchemaGroupOrLi
 export type FormSchemaNode =
   | FormSchemaNodeWithChildren
   | FormSchemaField
-  | FormSchemaFieldObjectAttribute
-  | FormSchemaFieldsForObjectAttributeScreen
+  | FormSchemaFieldEntityAttribute
+  | FormSchemaFieldsForEntityAttributeScreen
   | string
 
 export interface ReactiveFormSchemaDataField {
@@ -263,6 +262,10 @@ export interface FormResetOptions {
    */
   resetFlags?: boolean
   groupNode?: FormKitNode
+  /**
+   * Options for the form updater request which follows the reset.
+   */
+  formUpdaterOptions?: FormUpdaterOptions
 }
 
 export interface FormRef {
@@ -272,10 +275,11 @@ export interface FormRef {
   values: FormValues
   flags: Record<string, boolean>
   updateSchemaDataField: UpdateSchemaDataFieldFunction
+  // Resolves once every field has its new value.
   updateChangedFields: (
     changedFields: Record<string, Partial<FormSchemaField>>,
     changesCanTriggerFormUpdater?: boolean,
-  ) => void
+  ) => Promise<unknown>
 
   getNodeByName(id: string): FormKitNode | undefined
 
@@ -316,20 +320,17 @@ export type FieldEditorClass = {
   }
   input: {
     container: string
-    inlineContainer: string
+    /** Over the bottom padding of the editable element, right below the text. */
+    footer: string
   }
+  /** The line that shows where a dragged file lands. Without it, the line takes the text colour. */
+  dropCursor?: string
   tableMenu: {
     triggerButton: string
   }
-}
-
-export type FieldEditorProps = {
-  actionBar: {
-    visible?: boolean
-    button: {
-      icon: {
-        size: Sizes
-      }
-    }
+  imageHandler: {
+    imageButton: string
+    selectedImage: string
+    resizeFrame: string
   }
 }

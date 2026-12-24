@@ -11,10 +11,14 @@ import { i18n } from '#shared/i18n.ts'
 import { useTransitionCollapse } from '#desktop/composables/useTransitionCollapse.ts'
 import { useTransitionConfig } from '#desktop/composables/useTransitionConfig.ts'
 
-import type { PermissionsChildOption, PermissionsProps } from './types.ts'
+import type {
+  PermissionsChildOption,
+  PermissionsContext,
+  PermissionsParentOption,
+} from './types.ts'
 
 const props = defineProps<{
-  context: PermissionsProps
+  context: PermissionsContext
 }>()
 
 const contextReactive = toRef(props, 'context')
@@ -67,6 +71,20 @@ const toggleCollapse = (value: string) => {
   collapseLookup.value[value] = !collapseLookup.value[value]
 }
 
+// A parent whose toggle cannot be flipped has nothing else to offer on click, so the whole row
+//  stands in for the chevron for pointer users; the chevron remains the focusable keyboard control.
+//  The disabled switch lets the click through (pointer-events: none).
+const isGroupToggledByRow = (option: PermissionsParentOption) =>
+  !!option.children &&
+  !valueLookup.value[option.value] &&
+  (props.context.disabled || !!option.disabled)
+
+const toggleCollapseByRow = (option: PermissionsParentOption) => {
+  if (!isGroupToggledByRow(option)) return
+
+  toggleCollapse(option.value)
+}
+
 const { delegateFocus } = useDelegateFocus(
   props.context.id,
   `permissions_toggle_${props.context.id}_${props.context?.options && props.context?.options[0]?.value}`,
@@ -79,7 +97,7 @@ const { collapseEnter, collapseAfterEnter, collapseLeave } = useTransitionCollap
 <template>
   <output
     :id="context.id"
-    class="block rounded-lg bg-blue-200 focus:outline focus:outline-1 focus:outline-offset-1 focus:outline-blue-800 hover:focus:outline-blue-800 dark:bg-gray-700"
+    class="block rounded-lg bg-blue-200 focus:outline-1 focus:outline-offset-1 focus:outline-blue-800 hover:focus:outline-blue-800 dark:bg-gray-700"
     role="tree"
     :class="context.classes.input"
     :name="context.node.name"
@@ -94,10 +112,13 @@ const { collapseEnter, collapseAfterEnter, collapseLeave } = useTransitionCollap
       :key="`option-${option.value}`"
       class="flex flex-col"
     >
+      <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus, vuejs-accessibility/click-events-have-key-events -->
       <div
         class="flex items-center gap-2.5 px-3 py-2.5"
+        :class="{ 'cursor-pointer': isGroupToggledByRow(option) }"
         role="treeitem"
         :aria-selected="valueLookup[option.value]"
+        @click="toggleCollapseByRow(option)"
       >
         <FormKit
           :id="`permissions_toggle_${context.id}_${option.value}`"
@@ -123,7 +144,7 @@ const { collapseEnter, collapseAfterEnter, collapseLeave } = useTransitionCollap
                 {
                   $cmp: 'CommonLabel',
                   props: {
-                    class: 'text-black dark:text-white',
+                    class: 'text-contrast',
                   },
                   children: [
                     {
@@ -146,7 +167,7 @@ const { collapseEnter, collapseAfterEnter, collapseLeave } = useTransitionCollap
                 {
                   $cmp: 'CommonLabel',
                   props: {
-                    class: 'text-stone-200 dark:text-neutral-500',
+                    class: 'text-muted',
                   },
                   children: i18n.t(option.description),
                 },
@@ -158,7 +179,7 @@ const { collapseEnter, collapseAfterEnter, collapseLeave } = useTransitionCollap
         />
         <CommonIcon
           v-if="option.children && !valueLookup[option.value]"
-          class="shrink-0 fill-stone-200 hover:fill-black focus:outline-hidden focus-visible:rounded-xs focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-blue-800 dark:fill-neutral-500 dark:hover:fill-white"
+          class="shrink-0 fill-stone-200 hover:fill-black focus:outline-hidden focus-visible:rounded-xs focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-blue-800 dark:fill-neutral-500 dark:hover:fill-white"
           :aria-label="i18n.t('Toggle group')"
           :name="collapseLookup[option.value] ? 'chevron-up' : 'chevron-down'"
           size="xs"
@@ -210,7 +231,7 @@ const { collapseEnter, collapseAfterEnter, collapseLeave } = useTransitionCollap
                     {
                       $cmp: 'CommonLabel',
                       props: {
-                        class: 'text-black dark:text-white',
+                        class: 'text-contrast',
                       },
                       children: [
                         {
@@ -233,7 +254,7 @@ const { collapseEnter, collapseAfterEnter, collapseLeave } = useTransitionCollap
                     {
                       $cmp: 'CommonLabel',
                       props: {
-                        class: 'text-stone-200 dark:text-neutral-500',
+                        class: 'text-muted',
                       },
                       children: i18n.t(childOption.description),
                     },

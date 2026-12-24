@@ -7,7 +7,7 @@ Switching between running tests and doing development work (by running `dev` fro
 should be effortless without any issues.
 
 RSpec is the recommended way of writing back end tests for Zammad,
-and in combination with Capybara also Selenium based end-to-end tests.
+and in combination with Capybara also Playwright-based end-to-end tests.
 
 This page explains some Zammad specific extensions that make testing easier.
 
@@ -32,11 +32,11 @@ Note that it's also possible to run a specific test case by including the line n
 bundle exec rspec spec/system/ticket/zoom_spec.rb:1072
 ```
 
-If you would like to specify the used browser for Capybara end-to-end tests, simply set the `SELENIUM_BROWSER` environment
+Capybara end-to-end tests run in Chromium by default. To use Firefox instead, set the `TEST_BROWSER` environment
 variable:
 
 ```sh
-SELENIUM_BROWSER=firefox bundle exec rspec spec/system/ticket/zoom_spec.rb
+TEST_BROWSER=firefox bundle exec rspec spec/system/ticket/zoom_spec.rb
 ```
 
 Also running failed tests only is possible with the option `--only-failures`.
@@ -45,9 +45,11 @@ Also running failed tests only is possible with the option `--only-failures`.
 bundle exec rspec --only-failures spec/system/ticket/zoom_spec.rb
 ```
 
-Besides the Selenium browsers there is a Playwright driver, which records a trace of every example and is therefore
-useful to debug a failing browser test. See
-[How to debug system tests with Playwright](how-to-debug-with-playwright.md).
+The browsers are driven by Playwright, which needs a one-time browser download and records a trace of every example to
+debug a failing browser test. See [How to debug system tests with Playwright](how-to-debug-with-playwright.md).
+
+To check whether a flaky system test is stable, loop it in CI, see
+[How to run filtered CI pipelines](how-to-run-filtered-ci-pipelines.md#loop-a-system-test).
 
 ## Ports Used by a Test Run
 
@@ -76,7 +78,9 @@ alongside it.
 
 Note that the two runs still share the `test` database, the Redis keys and the
 Elasticsearch indices, so give the second one its own `DATABASE_URL`,
-`REDIS_URL` and `ES_INDEX` as well.
+`REDIS_URL` and `ES_INDEX` as well. `REDIS_URL` has to point to a Redis server
+of its own: another database number separates the keys, but not the pushes to
+the browser, so a run would get the setting changes of the other one.
 
 ## Default RSpec Environment
 
@@ -116,10 +120,18 @@ Browser in CI is not affected.
 
 Example usage: `Rspec.describe :example, time_zone: 'Vilnius/Lithuania'`
 
+### `set_up`
+
+The examples run against a system set up by the auto wizard (`contrib/auto_wizard_test.json`). It runs once per process,
+in a transaction that stays open, and the examples share it with the native Playwright examples, see
+[Set-up system and isolation](how-to-test-with-playwright.md#set-up-system-and-isolation). `set_up: false` skips it, e.g.
+for the getting started wizard.
+
 ### `db_strategy: :reset`
 
-RSpec resets database using transaction after each example. But PostgreSQL can't handle some changes (e.g. altering schema)
-this way. Use `db_strategy: :reset` to reset database schema after each example.
+Examples that change the database schema (e.g. through `ObjectManager::Attribute.migration_execute`) need
+`db_strategy: :reset`. The schema change is rolled back with the transaction of the example, the strategy resets the
+cached column information of the models afterwards.
 
 Example usage: `Rspec.describe :example, db_strategy: :reset`
 
@@ -210,7 +222,7 @@ end
 
 ### `authenticated_as`
 
-As the default the login in selenium will be simulated and not the real form in the frontend.
+By default, the login in the browser is simulated instead of using the real form in the frontend.
 
 With the `authentication_type` it's possible to switch to the real form with he value `form`.
 
@@ -311,8 +323,8 @@ find_radio('articleSenderType').select_choice('Outbound Call')
 
 find_datepicker('Date Picker').select_date(Date.tomorrow)
 find_datepicker('Pending till').select_datetime('2023-01-01T09:00:00.000Z')
-find_datepicker('Date').type_date(Date.today)
-find_datepicker('Date Time').type_datetime(DateTime.now)
+find_datepicker('Date').type_date(Date.today) # desktop view only
+find_datepicker('Date Time').type_datetime(DateTime.now) # desktop view only
 
 find_select('Owner').select_option('Test Admin Agent')
 find_select('Multi Select').select_options(['Option 1', 'Option 2'])

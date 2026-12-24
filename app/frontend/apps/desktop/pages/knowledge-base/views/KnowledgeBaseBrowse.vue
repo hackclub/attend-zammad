@@ -98,6 +98,7 @@ const {
   deletable: categoryDeletable,
   policy: categoryPolicy,
   directAnswerCount,
+  cachedPolicy,
   categorySortingMode,
   answerSortingMode,
 } = useKnowledgeBaseCategorySubcategories({
@@ -121,11 +122,6 @@ const browsedPage = computed(() => `${props.localeCode}:${categoryId.value}`)
 const headerLoading = computed(
   () => loading.value && Boolean(categoryId.value) && !breadcrumb.value.length,
 )
-
-// Size the category skeleton to the opened category's next level when known;
-//   otherwise fall back to a small default.
-const DEFAULT_SKELETON_COUNT = 4
-const categorySkeletonCount = computed(() => directSubcategoryCount.value || DEFAULT_SKELETON_COUNT)
 
 // Adding is gated by whoever would own the new category: the opened category (its own
 //   `createSubcategory`), or the knowledge base at the root — where `CategoryPolicy#create?`
@@ -385,12 +381,42 @@ const tileCount = computed(
   () => subcategories.value.length + (canAddCategory.value && !isSortingArmed.value ? 1 : 0),
 )
 
+// The skeleton stands in for those same tiles, so it has to reserve the add card's cell under the
+//   same condition - without it the card appears when loading ends and pushes the answers down.
+//   Its permission comes from the cached record, since the opened category's own policy arrives
+//   only with the query the skeleton is waiting for. An unknown count stays unknown: the skeleton
+//   has its own answer for that (one row at most).
+const skeletonTileCount = computed(() =>
+  directSubcategoryCount.value === undefined
+    ? undefined
+    : directSubcategoryCount.value +
+      (cachedPolicy.value?.createSubcategory && !isSortingArmed.value ? 1 : 0),
+)
+
 // Only the knowledge base root fills the page when it has no tiles: there its empty state is the
 //   entire content. A category without subcategories — a reader sees no add card either — still
 //   has its answers below, so the grid must not stretch above them. Never while sorting, which
 //   brings an empty state of its own for the list being arranged.
 const showsEmptyState = computed(
   () => !tileCount.value && !categoryId.value && !isSortingArmed.value,
+)
+
+// A category opens in every locale for whoever may read it, and holds nothing in one its content
+//   is not translated to. Not for somebody who may add to it: the add cards stand there instead.
+//   Asked of the policy, which only the loaded category brings: a cached count alone says nothing
+//   after a load that failed.
+const showsCategoryEmptyState = computed(
+  () =>
+    Boolean(categoryId.value) &&
+    !loading.value &&
+    !tileCount.value &&
+    directAnswerCount.value === 0 &&
+    categoryPolicy.value?.createAnswer === false &&
+    !isSortingArmed.value,
+)
+
+const showsPageFillingEmptyState = computed(
+  () => showsEmptyState.value || showsCategoryEmptyState.value,
 )
 
 // While sorting, the add card that otherwise stands in for an empty grid is gone, so the grid has
@@ -470,7 +496,9 @@ watch(browsedPage, () => {
            bottom padding above the overflowing answers. -->
       <section
         class="w-full max-w-7xl shrink-0 px-5.5 pt-4 pb-6"
-        :class="{ 'flex grow flex-col': showsEmptyState || searchActive }"
+        :class="{
+          'flex grow flex-col': showsPageFillingEmptyState || searchActive,
+        }"
       >
         <!-- Not while sorting: searching would replace the very content being arranged. -->
         <KnowledgeBaseSearchBar
@@ -510,14 +538,14 @@ watch(browsedPage, () => {
 
         <CommonLoader v-else class="flex w-full items-center" :loading="loading">
           <template #skeleton>
-            <KnowledgeBaseCategoryCardSkeleton :count="categorySkeletonCount" />
+            <KnowledgeBaseCategoryCardSkeleton :count="skeletonTileCount" />
           </template>
 
           <!-- One root element: the loader renders its slot inside a <Transition>. -->
           <div
-            v-if="tileCount || showsEmptyState || showsSortingEmptyState"
+            v-if="tileCount || showsPageFillingEmptyState || showsSortingEmptyState"
             v-show="showsCategories"
-            :class="{ 'flex grow flex-col': showsEmptyState }"
+            :class="{ 'flex grow flex-col': showsPageFillingEmptyState }"
           >
             <!-- Dropped while the empty state below takes its place: everything else in it is
                  hidden while sorting anyway, and an empty grid that still takes focus would
@@ -526,10 +554,10 @@ watch(browsedPage, () => {
             <ol
               v-if="!showsSortingEmptyState"
               ref="dnd-parent"
-              class="group focus-visible:outline-offset-0.5! rounded-xl focus-visible-app-default"
+              class="group rounded-xl focus-visible-app-default focus-visible:outline-offset-0!"
               :class="CATEGORY_GRID_CLASSES"
               :tabindex="isRearranging ? 0 : undefined"
-              :aria-label="isRearranging ? $t('Category order list') : undefined"
+              :aria-label="isRearranging ? $t('Category order list') : $t('Categories')"
               :aria-activedescendant="isRearranging ? focusedItemId : undefined"
               :aria-describedby="isRearranging ? messageNodeId : undefined"
               @focus="handleFocus"
@@ -571,17 +599,12 @@ watch(browsedPage, () => {
               class="flex flex-col items-center justify-center gap-4 py-8"
               role="status"
             >
-              <CommonIcon
-                decorative
-                name="folder"
-                size="medium"
-                class="text-stone-200! dark:text-neutral-500!"
-              />
+              <CommonIcon decorative name="folder" size="medium" class="text-muted!" />
               <div class="flex max-w-prose flex-col items-center">
-                <CommonLabel tag="p" class="text-stone-200! dark:text-neutral-500!">
+                <CommonLabel tag="p" class="text-muted!">
                   {{ $t('There are no categories to arrange yet.') }}
                 </CommonLabel>
-                <CommonLabel tag="p" class="text-stone-200! dark:text-neutral-500!">
+                <CommonLabel tag="p" class="text-muted!">
                   {{ $t('The sorting mode you save here will apply to categories added later.') }}
                 </CommonLabel>
               </div>
@@ -591,19 +614,26 @@ watch(browsedPage, () => {
               v-if="showsEmptyState"
               class="flex grow flex-col items-center justify-center gap-2"
             >
-              <CommonIcon
-                name="book"
-                size="medium"
-                class="text-stone-200! dark:text-neutral-500!"
-              />
+              <CommonIcon name="book" size="medium" class="text-muted!" />
               <div class="flex flex-col">
-                <CommonLabel tag="p" class="text-stone-200! dark:text-neutral-500!">
+                <CommonLabel tag="p" class="text-muted!">
                   {{ $t('No knowledge base content is available yet.') }}
                 </CommonLabel>
-                <CommonLabel tag="p" class="text-stone-200! dark:text-neutral-500!">
+                <CommonLabel tag="p" class="text-muted!">
                   {{ $t('Please contact your administrator.') }}
                 </CommonLabel>
               </div>
+            </div>
+
+            <div
+              v-if="showsCategoryEmptyState"
+              class="flex grow flex-col items-center justify-center gap-2"
+              role="status"
+            >
+              <CommonIcon decorative name="folder" size="medium" class="text-muted!" />
+              <CommonLabel tag="p" class="text-muted!">
+                {{ $t('This category has no content in the selected language.') }}
+              </CommonLabel>
             </div>
           </div>
         </CommonLoader>
@@ -630,7 +660,7 @@ watch(browsedPage, () => {
       <CommonIndicator v-model="isReachingBottom" />
 
       <!-- Not while sorting: the bottom bar takes over there, and adding is not on offer. -->
-      <div v-if="!isSortingArmed" class="pointer-none sticky bottom-3 h-0 w-full print:hidden">
+      <div v-if="!isSortingArmed" class="sticky bottom-3 h-0 w-full print:hidden">
         <CommonFloatingToolbar
           :label="$t('Knowledge base actions')"
           :is-reaching-bottom="isReachingBottom"

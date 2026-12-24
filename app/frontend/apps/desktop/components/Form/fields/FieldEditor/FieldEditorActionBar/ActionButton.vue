@@ -5,6 +5,7 @@ import { useIntersectionObserver } from '@vueuse/core'
 import { useTemplateRef } from 'vue'
 
 import type { EditorButton } from '#shared/components/Form/fields/FieldEditor/types.ts'
+import { useKeyboardShortcutHint } from '#shared/composables/useKeyboardShortcut/useKeyboardShortcutHint.ts'
 
 import type { Editor } from '@tiptap/core'
 
@@ -23,6 +24,10 @@ const emit = defineEmits<{
 }>()
 
 const button = useTemplateRef('button')
+
+const { attribute: keyboardShortcutAttribute } = useKeyboardShortcutHint(
+  () => props.action.keyboardShortcut,
+)
 
 const { pause: pauseIntersectionObserver, resume: resumeIntersectionObserver } =
   useIntersectionObserver(
@@ -48,7 +53,7 @@ defineExpose({
     ref="button"
     v-tooltip="$t(action.label || action.name)"
     type="button"
-    class="transition-color relative flex items-center gap-1 rounded-lg p-1.5 focus-visible-app-default hover:bg-blue-600 hover:text-black active:bg-blue-800! active:text-white aria-expanded:text-white dark:hover:bg-blue-900 dark:hover:text-white"
+    class="relative flex items-center gap-1 rounded-lg p-1.5 focus-visible-app-default transition-colors hover:bg-blue-600 hover:text-contrast active:bg-blue-800! active:text-white aria-expanded:text-white dark:hover:bg-blue-900"
     :class="[
       action.class,
       {
@@ -57,6 +62,7 @@ defineExpose({
     ]"
     :disabled="action.disabled"
     :aria-label="$t(action.label || action.name)"
+    :aria-keyshortcuts="keyboardShortcutAttribute"
     :aria-pressed="isActive?.(action.activeName || action.name, action.attributes)"
     tabindex="-1"
     @click="$emit('click', $event)"
@@ -70,7 +76,7 @@ defineExpose({
     />
     <div
       v-if="action.name === 'textColor'"
-      class="color-indicator absolute start-1/2 bottom-[0.4rem] box-content h-1.5 w-1.5 rounded-[1px] border border-blue-50 ltr:-translate-x-[0.25rem] rtl:translate-x-[0.25rem] dark:border-gray-800"
+      class="color-indicator absolute inset-s-1/2 bottom-[0.4rem] box-content size-1.5 rounded-[1px] border border-blue-50 ltr:-translate-x-1 rtl:translate-x-1 dark:border-gray-800"
       :style="{
         backgroundColor: props.editor?.getAttributes('textStyle')?.color
           ? props.editor.getAttributes('textStyle').color

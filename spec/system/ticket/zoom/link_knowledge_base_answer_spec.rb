@@ -9,7 +9,8 @@ RSpec.describe 'Ticket zoom > Link knowledge base answer', type: :system do
     include_context 'basic Knowledge Base'
 
     let(:ticket)      { create(:ticket, group: Group.find_by(name: 'Users')) }
-    let(:translation) { published_answer.translations.first }
+    let(:answer)      { create(:knowledge_base_answer, :published, category:, translation_attributes: { title: 'Warranty & Returns' }) }
+    let(:translation) { answer.translations.first }
 
     def authenticate
       translation
@@ -34,7 +35,7 @@ RSpec.describe 'Ticket zoom > Link knowledge base answer', type: :system do
 
             find('.js-input').send_keys translation.title
 
-            find(%(li[data-value="#{translation.id}"])).click
+            find(%(li[data-value="#{translation.id}"]), text: 'Warranty & Returns').click
 
             # Scoped to '.link_kb_answers' already, so 'ol' alone is enough - re-adding the ancestor
             # class here made this a self-referential descendant selector, which some CSS engines
@@ -83,19 +84,24 @@ RSpec.describe 'Ticket zoom > Link knowledge base answer', type: :system do
       within :active_content, '.link_kb_answers' do
         # The AI suggestion is offered with a one-click link (plus) control, and is not linked yet.
         # Its relevance score is shown, because the current user is an administrator.
+        # The sub-titles render uppercase via CSS `text-transform`, which Capybara's rendered text
+        #   picks up - matched case-insensitively rather than asserting on that styling.
         expect(page)
           .to have_css('.js-kb-suggestion-add')
           .and(have_text(translation.title))
           .and(have_text('90%'))
           .and(have_no_css('.js-delete'))
+          .and(have_no_css('.list-title', text: %r{\ALinked\z}i))
 
         find('.js-kb-suggestion-add').click
 
         # It became a permanent link (an unlink control appears) and is no longer offered as a suggestion.
+        #   The linked list gets its sub-title now that it has an entry to set apart from the suggestions.
         expect(page)
           .to have_css('.js-delete')
           .and(have_text(translation.title))
           .and(have_no_css('.js-kb-suggestion-add'))
+          .and(have_css('.list-title', text: %r{\ALinked\z}i))
       end
     end
 
@@ -113,6 +119,59 @@ RSpec.describe 'Ticket zoom > Link knowledge base answer', type: :system do
           .to have_css('.js-kb-suggestion-add')
           .and(have_text(translation.title))
           .and(have_no_css('.js-delete'))
+      end
+    end
+  end
+
+  describe 'Insert action', authenticated_as: :authenticate do
+    let(:ticket)                { create(:ticket, group: Group.find_by(name: 'Users')) }
+    let(:linked_translation)    { published_answer.translations.first }
+    let(:suggested_translation) { internal_answer.translations.first }
+
+    def authenticate
+      setup_ai_provider('zammad_ai')
+      Setting.set('vectordb_enabled', true)
+
+      allow(Service::AI::VectorDB::Available).to receive(:execute).and_return(true)
+      # The knowledge base answer factory triggers the vector index callback, which must not reach
+      # Elasticsearch in this spec.
+      allow(Service::AI::VectorDB::Available).to receive(:execute).with(ping: false).and_return(false)
+      allow(Service::Ticket::AI::RelatedKnowledgeBaseAnswers)
+        .to receive(:execute).and_return({ answers: [{ translation: suggested_translation, score: 0.9 }], pending: false })
+
+      create(:link, from: ticket, to: linked_translation)
+
+      true
+    end
+
+    before do
+      visit "#ticket/zoom/#{ticket.id}"
+
+      within :active_content, '.link_kb_answers' do
+        find('.js-kb-suggestion-add')
+        find('li', text: linked_translation.title)
+      end
+    end
+
+    it 'offers the action on the linked and the suggested answer only while the article is open' do
+      within :active_content do
+        expect(page).to have_no_css('.link_kb_answers .js-kb-insert')
+
+        find('.js-writeArea').click(x: 5, y: 5)
+
+        within '.link_kb_answers' do
+          expect(page)
+            .to have_css(".js-kb-insert[data-object-id='#{linked_translation.id}']")
+            .and(have_css(".js-kb-insert[data-object-id='#{suggested_translation.id}']"))
+        end
+      end
+
+      find(:richtext).send_keys(' ')
+      find('input#global-search').click
+
+      within :active_content do
+        expect(page).to have_no_css('form.article-add.is-open')
+        expect(page).to have_no_css('.link_kb_answers .js-kb-insert')
       end
     end
   end
@@ -181,7 +240,7 @@ RSpec.describe 'Ticket zoom > Link knowledge base answer', type: :system do
     it 'shows neither AI suggestions nor the draft generation action' do
       within :active_content, '.link_kb_answers' do
         expect(page)
-          .to have_no_text('Suggested knowledge')
+          .to have_no_text(%r{Suggested}i)
           .and(have_no_css('.js-kb-ai-generate'))
 
         expect(Service::Ticket::AI::RelatedKnowledgeBaseAnswers).not_to have_received(:execute)
@@ -213,20 +272,23 @@ RSpec.describe 'Ticket zoom > Link knowledge base answer', type: :system do
       wait_for_setting('vectordb_enabled', true)
 
       visit "#ticket/zoom/#{ticket.id}"
+
+      # The setting change below reaches the page only as a push.
+      wait_for_authenticated_session
     end
 
     it 'hides the features once an administrator disables it, without a reload' do
       within :active_content, '.link_kb_answers' do
         # The title renders uppercase via CSS `text-transform`, which Capybara's rendered text
         #   picks up - matched case-insensitively rather than asserting on that styling.
-        expect(page).to have_text(%r{Suggested knowledge}i).and(have_css('.js-kb-ai-generate'))
+        expect(page).to have_text(%r{Suggested}i).and(have_css('.js-kb-ai-generate'))
       end
 
       Setting.set('vectordb_enabled', false)
 
       within :active_content, '.link_kb_answers' do
         expect(page)
-          .to have_no_text(%r{Suggested knowledge}i, wait: 15)
+          .to have_no_text(%r{Suggested}i, wait: 15)
           .and(have_no_css('.js-kb-ai-generate'))
       end
     end
@@ -306,6 +368,13 @@ RSpec.describe 'Ticket zoom > Link knowledge base answer', type: :system do
       true
     end
 
+    # The search result re-renders the widget, which swallows a click landing at the same time. A
+    #   pending result shows the same text as the running search, so wait for the request instead.
+    def wait_for_sidebar_search
+      wait.until { requested_drafts_and_archived.present? }
+      await_empty_ajax_queue
+    end
+
     before do
       # Force the Knowledge Base into existence up front (some `search_results` stubs below never
       # reference `translation`), otherwise `kb_active` may still be false when the sidebar first
@@ -317,6 +386,9 @@ RSpec.describe 'Ticket zoom > Link knowledge base answer', type: :system do
       wait_for_setting('vectordb_enabled', true)
 
       visit "#ticket/zoom/#{ticket.id}"
+
+      # New articles and the embed job's ping reach the page only as pushes.
+      wait_for_authenticated_session
     end
 
     it 'shows a confirmation modal listing the suggestions before generating a new draft' do
@@ -430,6 +502,8 @@ RSpec.describe 'Ticket zoom > Link knowledge base answer', type: :system do
       current_search[:result] = { answers: [], pending: false }
 
       within :active_content, '.link_kb_answers' do
+        wait_for_sidebar_search
+
         find('.js-kb-ai-generate').click
       end
 
@@ -457,6 +531,8 @@ RSpec.describe 'Ticket zoom > Link knowledge base answer', type: :system do
       current_search[:result] = pending_search
 
       within :active_content, '.link_kb_answers' do
+        wait_for_sidebar_search
+
         find('.js-kb-ai-generate').click
       end
 
@@ -488,7 +564,8 @@ RSpec.describe 'Ticket zoom > Link knowledge base answer', type: :system do
 
       it 'still checks for duplicate answers in the generation modal' do
         within :active_content, '.link_kb_answers' do
-          expect(page).to have_no_text('Suggested knowledge')
+          expect(page).to have_css('.js-kb-ai-generate')
+          expect(page).to have_no_text(%r{Suggested}i)
           expect(Service::Ticket::AI::RelatedKnowledgeBaseAnswers).not_to have_received(:execute)
 
           find('.js-kb-ai-generate').click
@@ -537,6 +614,8 @@ RSpec.describe 'Ticket zoom > Link knowledge base answer', type: :system do
 
       it 'opens the modal and blocks the submit until the search settles' do
         within :active_content, '.link_kb_answers' do
+          wait_for_sidebar_search
+
           find('.js-kb-ai-generate').click
         end
 
@@ -553,6 +632,9 @@ RSpec.describe 'Ticket zoom > Link knowledge base answer', type: :system do
 
       it 'shows the empty state and still allows generating a draft' do
         within :active_content, '.link_kb_answers' do
+          # The search result re-renders the widget, which swallows a click landing at the same time.
+          expect(page).to have_text('No suggestions.')
+
           find('.js-kb-ai-generate').click
         end
 
@@ -644,6 +726,10 @@ RSpec.describe 'Ticket zoom > Link knowledge base answer', type: :system do
           expect(page)
             .to have_text(draft_translation.title)
             .and(have_text(internal_translation.title))
+
+          # Without suggestions there is nothing to set the linked answers apart from, so their list
+          #   goes without a sub-title.
+          expect(page).to have_no_css('.list-title')
         end
       end
     end
@@ -674,6 +760,63 @@ RSpec.describe 'Ticket zoom > Link knowledge base answer', type: :system do
             .and(have_css('.kb-answer-external-icon'))
         end
       end
+    end
+  end
+
+  describe 'Answer popover', authenticated_as: :authenticate do
+    let(:ticket)      { create(:ticket, group: Group.find_by(name: 'Users')) }
+    let(:translation) { published_answer.translations.first }
+
+    def authenticate
+      create(:link, from: ticket, to: translation)
+      true
+    end
+
+    before do
+      visit "#ticket/zoom/#{ticket.id}"
+
+      # A link removed elsewhere reaches the page only as a push.
+      wait_for_authenticated_session
+
+      within :active_content, '.link_kb_answers' do
+        # A hash route change keeps the pointer where the previous example left it. Sitting still on
+        #   the freshly rendered answer is no mouseenter, so step away before hovering it.
+        find('label', text: %r{related knowledge}i).hover
+        find('.kb-answer-popover', text: translation.title).hover
+      end
+    end
+
+    it 'closes the popover when the answer is unlinked' do
+      # The popover is attached to the body, outside of the widget.
+      expect(page).to have_css('.popover', text: translation.title)
+
+      within :active_content, '.link_kb_answers' do
+        find('.js-delete').click
+
+        expect(page).to have_no_text(translation.title)
+      end
+
+      expect(page).to have_no_css('.popover', text: translation.title)
+    end
+
+    # Any pushed ticket change re-renders the list, so the answer can also go while its popover is
+    #   open and the pointer still rests on it.
+    it 'closes the popover when the answer is unlinked elsewhere' do
+      expect(page).to have_css('.popover', text: translation.title)
+
+      Link.remove(
+        link_type:                'normal',
+        link_object_source:       'KnowledgeBase::Answer::Translation',
+        link_object_source_value: translation.id,
+        link_object_target:       'Ticket',
+        link_object_target_value: ticket.id,
+      )
+
+      within :active_content, '.link_kb_answers' do
+        expect(page).to have_no_text(translation.title)
+      end
+
+      expect(page).to have_no_css('.popover', text: translation.title)
     end
   end
 end

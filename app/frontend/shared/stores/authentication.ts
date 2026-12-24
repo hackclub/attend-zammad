@@ -8,6 +8,10 @@ import {
   NotificationTypes,
   useNotifications,
 } from '#shared/components/CommonNotifications/index.ts'
+import {
+  pauseThirdPartyLoginAutoRedirect,
+  resumeThirdPartyLoginAutoRedirect,
+} from '#shared/composables/authentication/useThirdPartyAuthenticationAutoRedirect.ts'
 import useFingerprint from '#shared/composables/useFingerprint.ts'
 import { stopAllQueryPollings } from '#shared/composables/useQueryPolling.ts'
 import { useLoginMutation } from '#shared/graphql/mutations/login.api.ts'
@@ -16,7 +20,7 @@ import { type EnumTwoFactorAuthenticationMethod, type LoginInput } from '#shared
 import { i18n } from '#shared/i18n.ts'
 import { clearApolloClientStore } from '#shared/server/apollo/client.ts'
 import { MutationHandler } from '#shared/server/apollo/handler/index.ts'
-import { cancelActiveSubscriptions } from '#shared/server/apollo/link/trackSubscriptions.ts'
+import { cancelActiveOperations } from '#shared/server/apollo/link/trackOperations.ts'
 import { setAuthenticationInvalidated } from '#shared/server/apollo/utils/authenticationState.ts'
 import { GraphQLErrorTypes } from '#shared/types/error.ts'
 import testFlags from '#shared/utils/testFlags.ts'
@@ -58,10 +62,11 @@ export const useAuthenticationStore = defineStore(
         logoutCleanup.forEach((cleanupCallback) => cleanupCallback())
       }
 
-      // Cancel all running subscriptions before the session is reset, because
-      //  resetting it reopens the web socket connection, which would execute
-      //  them again on the then unauthenticated connection.
-      cancelActiveSubscriptions()
+      // Cancel all running operations before the session is reset: resetting it
+      //  reopens the web socket connection, which would execute the subscriptions
+      //  again on the then unauthenticated connection, and late query results
+      //  would end up in the cache of the next session.
+      cancelActiveOperations()
 
       await clearApolloClientStore()
 
@@ -85,6 +90,8 @@ export const useAuthenticationStore = defineStore(
       //  authenticated operation is started, otherwise the Apollo layer would
       //  keep silencing the authentication errors of the new session, too.
       setAuthenticationInvalidated(false)
+
+      resumeThirdPartyLoginAutoRedirect()
 
       await Promise.all([useApplicationStore().getConfig(), useSessionStore().getCurrentUser()])
     }
@@ -111,7 +118,7 @@ export const useAuthenticationStore = defineStore(
 
       // Stop talking to the server before the session is destroyed, so that the
       //  subscriptions are also removed on the server side.
-      cancelActiveSubscriptions()
+      cancelActiveOperations()
 
       logoutCleanup.forEach((cleanupCallback) => cleanupCallback())
 
@@ -131,6 +138,9 @@ export const useAuthenticationStore = defineStore(
         window.location.href = result.logout.externalLogoutUrl
         return
       }
+
+      // The identity provider session is still alive, the next login page would sign in again.
+      pauseThirdPartyLoginAutoRedirect()
 
       // Logout cleanup is already done before, so we are setting it to false.
       await clearAuthentication(false)

@@ -37,7 +37,8 @@ class App.AIFeedbackWidget extends App.Controller
     payload.ai_analytics_run_id = @runId
 
     @ajax(
-      id:          'ai_analytics_usage_update'
+      # One request per run, so the feedback on another run shown beside it does not cancel this one.
+      id:          "ai_analytics_usage_update_#{@runId}"
       type:        'PUT'
       url:         "#{@apiPath}/ai/analytics/usages"
       data:        JSON.stringify(payload)
@@ -57,7 +58,9 @@ class App.AIFeedbackWidget extends App.Controller
   submitPositiveReaction: (e) ->
     @preventDefault(e)
 
-    @recordUsage(rating: true, null, =>
+    @recordUsage(rating: true, null, (data) =>
+      return false if @feedbackAlreadyProvided(data)
+
       @hideAcknowledgment()
       @showQuestionAndButtons()
     )
@@ -68,9 +71,14 @@ class App.AIFeedbackWidget extends App.Controller
   submitNegativeReaction: (e) ->
     @preventDefault(e)
 
-    @recordUsage(rating: false, null, =>
+    @recordUsage(rating: false, null, (data) =>
       @hideComment()
       @showToolbar()
+
+      if @feedbackAlreadyProvided(data)
+        @showAcknowledgment()
+        return false
+
       @showQuestionAndButtons()
     )
 
@@ -94,15 +102,24 @@ class App.AIFeedbackWidget extends App.Controller
     @preventDefault(e)
 
     if commentText = @comment.find('textarea').val()
-      @recordUsage(comment: commentText, null, =>
+      @recordUsage(comment: commentText, @clearComment, (data) =>
+        if @feedbackAlreadyProvided(data)
+          @clearComment()
+          return false
+
         @hideAcknowledgment()
         @hideToolbar()
         @showComment()
       )
 
-    @hideComment()
+    # The text stays until the request is answered, so a surrounding form still asks about a comment not stored yet.
+    @comment.addClass('hide')
     @showToolbar()
     @showAcknowledgment()
+
+  # Feedback may have been given meanwhile in another view of the same result.
+  feedbackAlreadyProvided: (data) ->
+    !!data.responseJSON?.feedback_already_provided
 
   showQuestionAndButtons: ->
     @question.removeClass('hide')
@@ -135,3 +152,8 @@ class App.AIFeedbackWidget extends App.Controller
 
   hideComment: ->
     @comment.addClass('hide')
+    @clearComment()
+
+  # Emptied, so a surrounding form does not take a finished comment for an unsaved change.
+  clearComment: =>
+    @comment.find('textarea').val('')

@@ -1,6 +1,6 @@
 # Copyright (C) 2012-2026 Zammad Foundation, https://zammad-foundation.org/
 
-RSpec.shared_examples 'pagination', authenticated_as: :authenticate do |model:, klass:, path:, create_params: {}, main_column: :name|
+RSpec.shared_examples 'pagination', authenticated_as: :authenticate do |model:, klass:, path:, create_params: {}, main_column: :name, page_size: 50, search_bar: true|
   let(:create_params) { create_params }
   let(:model)         { model }
   let(:klass)         { klass }
@@ -8,8 +8,11 @@ RSpec.shared_examples 'pagination', authenticated_as: :authenticate do |model:, 
   let(:indexable)     { Models.indexable.include?(klass) }
   let(:main_column)   { main_column }
 
+  # Three full pages plus one record give a fourth page, whatever the table already holds.
+  let(:record_count) { (page_size * 3) + 1 }
+
   def authenticate
-    create_list(model, 500, **create_params)
+    create_list(model, record_count, **create_params)
     true
   end
 
@@ -66,7 +69,7 @@ RSpec.shared_examples 'pagination', authenticated_as: :authenticate do |model:, 
 
     expect(page).to have_css('.js-pager')
     expect(page).to have_css('.js-page.btn--active', text: '1')
-    expect(page).to have_no_css('.js-tableBody table-draggable')
+    expect(page).to have_no_css('.js-tableBody .table-draggable')
 
     first_row = current_first_row
     last_row  = current_last_row
@@ -74,7 +77,7 @@ RSpec.shared_examples 'pagination', authenticated_as: :authenticate do |model:, 
 
     await_empty_ajax_queue
     expect(page).to have_css('.js-page.btn--active', text: '2')
-    expect(page).to have_no_css('.js-tableBody table-draggable')
+    expect(page).to have_no_css('.js-tableBody .table-draggable')
     wait_until_first_and_last_changed(first_row, last_row)
 
     first_row = current_first_row
@@ -83,7 +86,7 @@ RSpec.shared_examples 'pagination', authenticated_as: :authenticate do |model:, 
 
     await_empty_ajax_queue
     expect(page).to have_css('.js-page.btn--active', text: '3')
-    expect(page).to have_no_css('.js-tableBody table-draggable')
+    expect(page).to have_no_css('.js-tableBody .table-draggable')
     wait_until_first_and_last_changed(first_row, last_row)
 
     first_row = current_first_row
@@ -92,14 +95,14 @@ RSpec.shared_examples 'pagination', authenticated_as: :authenticate do |model:, 
 
     await_empty_ajax_queue
     expect(page).to have_css('.js-page.btn--active', text: '4')
-    expect(page).to have_no_css('.js-tableBody table-draggable')
+    expect(page).to have_no_css('.js-tableBody .table-draggable')
     wait_until_first_and_last_changed(first_row, last_row)
 
     page.first('.js-page', text: '1').click
 
     page.first(".js-tableHead[data-column-key=#{main_column}]").click
     expect(page).to have_css('.js-page.btn--active', text: '1')
-    expect(page).to have_no_css('.js-tableBody table-draggable')
+    expect(page).to have_no_css('.js-tableBody .table-draggable')
 
     first_row = current_first_row
     last_row  = current_last_row
@@ -108,7 +111,10 @@ RSpec.shared_examples 'pagination', authenticated_as: :authenticate do |model:, 
     wait_until_first_and_last_changed(first_row, last_row)
   end
 
-  context 'when search is enabled' do
+  context 'when search is enabled', skip: (search_bar ? false : 'No search field enabled') do
+    # One record more than a page: the cleared search must still show a full, capped page.
+    let(:record_count) { page_size + 1 }
+
     before do
       skip 'No search field enabled' if !indexable || !page.has_css?('.page-content .searchfield .js-search', wait: 5)
     end
@@ -125,12 +131,15 @@ RSpec.shared_examples 'pagination', authenticated_as: :authenticate do |model:, 
       # remove filter
       search(' ')
 
-      expect(page).to have_css('.js-tableBody tr', count: 50)
+      expect(page).to have_css('.js-tableBody tr', count: page_size)
     end
 
     context 'when ES is enabled', authenticated_as: :authenticate, searchindex: true do
+      # The query lists the ids of two pages; the unfiltered table needs a third one to prove the filter.
+      let(:record_count) { (page_size * 2) + 1 }
+
       def authenticate
-        create_list(model, 500, **create_params)
+        create_list(model, record_count, **create_params)
         searchindex_model_reload([klass]) if indexable
         create(:admin)
       end
@@ -150,7 +159,7 @@ RSpec.shared_examples 'pagination', authenticated_as: :authenticate do |model:, 
 
         await_empty_ajax_queue
         expect(page).to have_css('.js-page.btn--active', text: '2')
-        expect(page).to have_no_css('.js-tableBody table-draggable')
+        expect(page).to have_no_css('.js-tableBody .table-draggable')
 
         wait.until { page.find('.js-search').present? && page.find('.js-search').value == search_query && page.first('.js-pager').all('.js-page').count == 4 }
       end

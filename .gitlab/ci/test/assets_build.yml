@@ -1,9 +1,49 @@
+# Sprockets writes its bundles to the top level of public/assets, Vite below frontend/vite and
+#   chat/widget, and lib/tasks/zammad/website_widgets_gzip.rake compresses the checked-in chat and
+#   form widgets. The service worker is served by Rails at /mobile/sw.js.
+.assets_build_check_gzip:
+  script:
+    - |
+      missing=$(
+        for file in \
+          public/assets/*.js public/assets/*.css \
+          $(find public/assets/frontend/vite public/assets/chat/widget -name '*.js' -o -name '*.css') \
+          public/assets/chat/chat*.js public/assets/chat/chat.css \
+          public/assets/form/form.js public/assets/form/form.css
+        do
+          [ "$file" = public/assets/frontend/vite/sw.js ] || [ -e "$file.gz" ] || echo "$file"
+        done
+      )
+    - if [ -n "$missing" ]; then echo -e "JavaScript and CSS bundles without a gzip version:\n$missing"; exit 1; fi
+
 assets:build:
   stage: test
-  # No `rules:` on purpose: the browser jobs of a filtered pipeline ($JOB_FILTER,
-  #   $BROWSER_TEST_FILTER) still need the assets built here, as the specs
-  #   themselves skip the compilation ($CI_SKIP_ASSETS_PRECOMPILE).
+  needs:
+    - !reference [.needs, ruby]
+    - !reference [.needs, nodejs]
+    - !reference [.needs, lint]
+  timeout: 15 minutes
+  # Only the browser jobs use these assets, the specs skip the compilation
+  #   ($CI_SKIP_ASSETS_PRECOMPILE). So this job follows their rules, but without the
+  #   variable filters: a filtered pipeline ($JOB_FILTER, $BROWSER_TEST_FILTER) still
+  #   needs the assets for its browser jobs. It must stay in every pipeline that has
+  #   browser jobs, as they need it without `optional`.
+  rules:
+    - !reference [.rule_fragments, vitest_browser_test_filter_only]
+    - if: $JOB_FILTER || $BROWSER_TEST_FILTER
+      when: on_success
+    - !reference [.rule_fragments, backend_changes_in_mr]
+    - !reference [.rule_fragments, frontend_changes_in_mr]
+    - !reference [.rule_fragments, legacy_frontend_changes_in_mr]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - .gitlab/ci/browser.yml
+        - .gitlab/ci/browser/**/*
+        - .gitlab/ci/test/assets_build.yml
+      when: on_success
+    - !reference [.rule_fragments, then_manual_in_mr]
   extends:
+    - .template_ruby
     - .no_artifact_dependencies
   services:
     - !reference [.services, postgresql]
@@ -15,6 +55,7 @@ assets:build:
       - public/assets/knowledge_base*
       - public/assets/print-*
       - public/assets/frontend/vite
+      - public/assets/chat/widget
   cache: !reference [.cache, read_only_full]
   variables:
     RAILS_ENV: 'production'
@@ -26,6 +67,7 @@ assets:build:
     - node -v
     # Don't require Redis.
     - bundle exec rake assets:precompile
+    - !reference [.assets_build_check_gzip, script]
 
 # The job below builds a production-ready app, but without the test mode flag enabled (VITE_TEST_MODE).
 #   This is needed in order to check PWA build, which is skipped in test mode due to stability concerns.
@@ -33,8 +75,23 @@ assets:build:
 assets:build:pwa:
   stage: test
   extends:
-    - .job_rules_default
+    - .template_ruby
     - .no_artifact_dependencies
+  rules:
+    - !reference [.rule_fragments, variable_filters]
+    - !reference [.rule_fragments, backend_changes_in_mr]
+    - !reference [.rule_fragments, frontend_changes_in_mr]
+    - !reference [.rule_fragments, legacy_frontend_changes_in_mr]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - .gitlab/ci/test/assets_build.yml
+      when: on_success
+    - !reference [.rule_fragments, then_manual_in_mr]
+  needs:
+    - !reference [.needs, ruby]
+    - !reference [.needs, nodejs]
+    - !reference [.needs, lint]
+  timeout: 15 minutes
   services:
     - !reference [.services, postgresql]
   cache: !reference [.cache, read_only_full]
@@ -47,3 +104,4 @@ assets:build:pwa:
     - node -v
     # Don't require Redis.
     - bundle exec rake assets:precompile
+    - !reference [.assets_build_check_gzip, script]

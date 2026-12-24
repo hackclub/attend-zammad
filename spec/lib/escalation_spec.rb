@@ -536,7 +536,7 @@ RSpec.describe Escalation do
 
     it 'works when one of escalation times is not present' do
       ticket.update! first_response_escalation_at: 1.hour.from_now, update_escalation_at: nil, close_escalation_at: nil
-      expect { instance.send(:calculate_next_escalation) }.not_to raise_error
+      expect(instance.send(:calculate_next_escalation)).to eq ticket.first_response_escalation_at
     end
   end
 
@@ -699,6 +699,21 @@ RSpec.describe Escalation do
 
       it 'keeps statistics of longest exchange' do
         expect(ticket.reload).to have_attributes(update_in_min: 5, update_diff_in_min: 55)
+      end
+    end
+
+    context 'when the agent response was deleted and the customer follows up' do
+      before do
+        ticket
+        travel 20.minutes
+        create(:ticket_article, :outbound_email, ticket: ticket).destroy!
+        travel 10.minutes
+      end
+
+      it 'keeps the stored statistics' do
+        create(:ticket_article, :inbound_email, ticket: ticket)
+
+        expect(ticket.reload).to have_attributes(update_in_min: 20, update_diff_in_min: 40)
       end
     end
 

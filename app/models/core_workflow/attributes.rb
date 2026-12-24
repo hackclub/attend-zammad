@@ -207,10 +207,6 @@ class CoreWorkflow::Attributes
     @result_object.result[:fill_in] || {}
   end
 
-  def eval_default
-    []
-  end
-
   def matched_workflows_default
     @result_object.result[:matched_workflows] || []
   end
@@ -298,8 +294,9 @@ class CoreWorkflow::Attributes
       values |= Array(saved_value).map(&:to_s)
     end
 
+    # A new array: the values can belong to the attribute record, which is shared within the request.
     if screen_value(attribute, 'nulloption') && values.exclude?('')
-      values.unshift('')
+      values = [''] + values
     end
 
     values

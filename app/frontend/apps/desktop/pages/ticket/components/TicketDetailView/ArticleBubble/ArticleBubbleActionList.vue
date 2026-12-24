@@ -7,13 +7,12 @@ import { useTicketArticleReplyAction } from '#shared/entities/ticket/composables
 import type { TicketArticle } from '#shared/entities/ticket/types.ts'
 import { getTicketView } from '#shared/entities/ticket/utils/getTicketView.ts'
 import { createArticleActions } from '#shared/entities/ticket-article/action/plugins/index.ts'
-import { getArticleSelection } from '#shared/entities/ticket-article/composables/getArticleSelection.ts'
 import { useArticleTranslationStore } from '#shared/entities/ticket-article/stores/articleTranslation.ts'
-import log from '#shared/utils/log.ts'
 
 import CommonActionMenu from '#desktop/components/CommonActionMenu/CommonActionMenu.vue'
 import CommonButton from '#desktop/components/CommonButton/CommonButton.vue'
 import type { MenuItem } from '#desktop/components/CommonPopoverMenu/types.ts'
+import { useArticleActionPerform } from '#desktop/pages/ticket/composables/useArticleActionPerform.ts'
 import { useTicketInformation } from '#desktop/pages/ticket/composables/useTicketInformation.ts'
 
 const props = defineProps<{
@@ -27,77 +26,94 @@ const translationStore = useArticleTranslationStore()
 
 const isTicketAgent = computed(() => !!ticket.value && getTicketView(ticket.value).isTicketAgent)
 
-// The direct button belongs to articles with a stored translation; the others translate from the
-// menu. Translating changes nothing on the ticket, so reading suffices.
-const showTranslationToggle = computed(
-  () => isTicketAgent.value && articleTranslation.hasDirectTranslationAction(props.article.id),
-)
-
-const translateMenuItem = computed<MenuItem | undefined>(() => {
-  if (!isTicketAgent.value || !translationStore.isAvailable) return
-  if (articleTranslation.hasDirectTranslationAction(props.article.id)) return
-
-  return {
-    key: 'translate',
-    icon: 'translate',
-    label: __('Translate to %s'),
-    separatorTop: true,
-    labelPlaceholder: [translationStore.targetLocaleName],
-    onClick: () => articleTranslation.showTranslation(props.article.id),
-  }
-})
+// Translating changes nothing on the ticket, so reading suffices.
+const showTranslationToggle = computed(() => isTicketAgent.value && translationStore.isAvailable)
 
 const isTranslationActive = computed(() => articleTranslation.isTranslationActive(props.article.id))
 
-const isTranslationPending = computed(
-  () => articleTranslation.translationFor(props.article.id)?.status === 'pending',
+// A regenerated translation is on its way just the same, while the current one stays shown.
+const isTranslationPending = computed(() => {
+  const translation = articleTranslation.translationFor(props.article.id)
+
+  return (
+    translation?.status === 'pending' ||
+    (translation?.status === 'done' && !!translation.regenerating)
+  )
+})
+
+const isTranslationFailed = computed(
+  () => articleTranslation.translationFor(props.article.id)?.status === 'error',
 )
 
-// The article keeps its original content while the translation is on its way, so the button carries
-// the waiting: it pulses, and offers to stop waiting for it.
-const translationToggleLabel = computed(() => {
-  if (isTranslationPending.value) return __('Stop translating the article')
+// The article body names a running translation and a failure, and offers the retry for the latter.
+// A running translation cannot be stopped, aria-busy says so.
+const isTranslationToggleDisabled = computed(
+  () => isTranslationPending.value || isTranslationFailed.value,
+)
 
-  return isTranslationActive.value ? __('Show original') : __('Translate article')
-})
+// One control in all states, always named by its action.
+const translationToggleLabel = computed(() =>
+  isTranslationActive.value && !isTranslationToggleDisabled.value
+    ? __('Show original')
+    : __('Translate article'),
+)
 
 // Styled like the menu button next to it (CommonActionMenu's neutral variants); active = blue icon.
 const translationToggleClasses = computed(() => {
   const base =
-    'outline-offset-0! hover:outline-none! border! border-neutral-100! dark:border-gray-900! dark:hover:border-blue-700! hover:border-blue-800!'
+    'outline-offset-0! hover:outline-none! border! border-neutral-100! dark:border-gray-900!'
 
-  const color =
-    isTranslationActive.value && !isTranslationPending.value
-      ? 'text-blue-800! dark:text-blue-800!'
-      : 'text-gray-100! dark:text-neutral-400!'
+  const hover = isTranslationToggleDisabled.value
+    ? 'cursor-default'
+    : 'dark:hover:border-blue-700! hover:border-blue-800!'
+
+  const color = (() => {
+    if (isTranslationToggleDisabled.value) return 'text-normal/50!'
+    if (isTranslationActive.value) return 'text-blue-800! dark:text-blue-800!'
+
+    return 'text-normal!'
+  })()
 
   const background =
     props.position === 'left'
       ? 'bg-neutral-50! hover:bg-white! hover:dark:bg-gray-500! dark:bg-gray-500!'
       : 'bg-blue-100! dark:bg-stone-500!'
 
-  return `${base} ${color} ${background}`
+  return `${base} ${hover} ${color} ${background}`
 })
 
-const toggleTranslation = () =>
-  isTranslationActive.value
-    ? articleTranslation.showOriginal(props.article.id)
-    : articleTranslation.showTranslation(props.article.id)
+const toggleTranslation = () => {
+  if (isTranslationToggleDisabled.value) return
+
+  if (isTranslationActive.value) articleTranslation.showOriginal(props.article.id)
+  else articleTranslation.showTranslation(props.article.id)
+}
 
 const buttonVariantBaseClasses =
-  'border! border-neutral-100! outline-transparent! hover:border-blue-700! text-gray-100! dark:border-gray-900! dark:text-neutral-400!'
+  'border! border-neutral-100! outline-transparent! hover:border-blue-700! text-normal! dark:border-gray-900!'
 
-const buttonVariantClassExtension = computed(() => {
-  if (props.position === 'left')
-    return `${buttonVariantBaseClasses} hover:border-blue-800! bg-neutral-50! hover:dark:bg-gray-500! hover:bg-white! dark:bg-gray-500!`
-
-  return `${buttonVariantBaseClasses} dark:hover:border-blue-700! bg-blue-100! dark:bg-stone-500!`
-})
+const buttonVariantClassExtension = computed(() =>
+  props.position === 'left'
+    ? `${buttonVariantBaseClasses} hover:border-blue-800! bg-neutral-50! hover:dark:bg-gray-500! hover:bg-white! dark:bg-gray-500!`
+    : `${buttonVariantBaseClasses} dark:hover:border-blue-700! bg-blue-100! dark:bg-stone-500!`,
+)
 
 const { getNewArticleBody, openReplyForm } = useTicketArticleReplyAction(
   form,
   showTicketArticleReplyForm,
 )
+
+const { isPending, isActionPending, performArticleAction } = useArticleActionPerform({
+  ticket,
+  form,
+  articleTranslation,
+  openReplyForm,
+  getNewArticleBody,
+})
+
+// The ticket form is set up with its first form updater answer, which can also restore a reply
+//   draft and decides whether the reply is shown: the actions working in it wait for that.
+const isFormReady = computed(() => !!form.value?.formInitialSettled)
 
 const disposeCallbacks: (() => unknown)[] = []
 
@@ -113,16 +129,6 @@ const handleDisposeCallbacks = () => {
 onUnmounted(handleDisposeCallbacks)
 
 const recalculateTriggerId = ref(0)
-
-const articleSelection = (articleInternalId: number) => {
-  try {
-    // Can throw RangeError.
-    return getArticleSelection(articleInternalId)
-  } catch (err) {
-    log.error('[Article Quote] Failed to parse article selection', err)
-    return undefined
-  }
-}
 
 const actions = computed(() => {
   // Recalculation trigger ID cannot be less than 0, so it's just a hint for Vue to recalculate this computed property.
@@ -151,18 +157,16 @@ const actions = computed(() => {
       label: action.label,
       icon: action.icon,
       link: action.link,
+      separatorTop: action.separatorTop,
+      ...(action.requiresForm
+        ? {
+            disabled: () => !isFormReady.value,
+            disabledText: __('Available once the ticket has loaded.'),
+          }
+        : {}),
       ...(action.perform
         ? {
-            onClick: () => {
-              if (!ticket.value) return
-
-              action.perform!(ticket.value, props.article, {
-                formId: form.value?.formId ?? '',
-                selection: articleSelection(props.article.internalId),
-                openReplyForm,
-                getNewArticleBody,
-              })
-            },
+            onClick: () => performArticleAction(action, props.article),
           }
         : {}),
     }
@@ -173,8 +177,6 @@ const actions = computed(() => {
       popoverActions.push(mappedAction)
     }
   })
-
-  if (translateMenuItem.value) popoverActions.push(translateMenuItem.value)
 
   return {
     alwaysVisibleActions,
@@ -203,23 +205,27 @@ const actions = computed(() => {
         class="px-1 py-0.5! text-xs! focus-visible:outline-offset-0! focus-visible:outline-blue-800!"
         :class="buttonVariantClassExtension"
         :prefix-icon="action.icon"
+        :disabled="isPending || action.disabled?.()"
+        :aria-busy="isActionPending(action.key, article.id)"
         size="large"
         @click="action.onClick"
         >{{ $t(action.label) }}
       </CommonButton>
     </div>
 
-    <!-- Next to the menu button, on the side of the reply buttons; active = blue icon only, as in the design. -->
+    <!-- Next to the menu button, on the side of the reply buttons; active = blue icon only, as in the design.
+      Not `disabled` while busy: that takes the pointer events, and with them the tooltip naming it. -->
     <CommonButton
       v-if="showTranslationToggle"
       v-tooltip="$t(translationToggleLabel)"
       :class="[translationToggleClasses, position === 'right' ? '-order-1' : 'order-1']"
       variant="neutral"
-      :aria-pressed="isTranslationActive"
+      :aria-pressed="isTranslationActive && !isTranslationToggleDisabled"
       :aria-busy="isTranslationPending"
+      :aria-disabled="isTranslationToggleDisabled || undefined"
       data-test-id="article-translation-toggle"
-      :icon-class="`${isTranslationPending ? 'animate-pulse' : ''} size-4! p-0.5`"
-      :icon="isTranslationPending ? 'square-fill' : 'translate'"
+      icon-class="size-4! p-0.5"
+      icon="translate"
       size="medium"
       @click="toggleTranslation"
     />
@@ -230,6 +236,7 @@ const actions = computed(() => {
       button-size="medium"
       :placement="position === 'left' ? 'arrowStart' : 'arrowEnd'"
       :default-button-variant="position === 'left' ? 'neutral-dark' : 'neutral-light'"
+      :disabled="isPending"
       :actions="actions.popoverActions"
       no-single-action-mode
       z-index="20"

@@ -24,6 +24,7 @@ const buildTranslation = (
       __typename: 'KnowledgeBaseAnswerTranslation',
       id: convertToGraphQLId('KnowledgeBase::Answer::Translation', 1),
       title: 'Reset your password',
+      maybeLocale: null,
       visibility: EnumKnowledgeBaseVisibility.Published,
       categoryTreeTranslation: [
         {
@@ -34,6 +35,7 @@ const buildTranslation = (
       ],
       content: {
         __typename: 'KnowledgeBaseAnswerTranslationContent',
+        id: convertToGraphQLId('KnowledgeBase::Answer::Translation::Content', 1),
         bodyExcerpt: 'Steps to reset your password.',
       },
       answer: {
@@ -50,7 +52,13 @@ const buildTranslation = (
       },
       kbLocale: {
         __typename: 'KnowledgeBaseLocale',
-        systemLocale: { __typename: 'Locale', locale: LOCALE, name: 'English (GB)' },
+        id: convertToGraphQLId('KnowledgeBase::Locale', 1),
+        systemLocale: {
+          __typename: 'Locale',
+          id: convertToGraphQLId('Locale', LOCALE),
+          locale: LOCALE,
+          name: 'English (GB)',
+        },
       },
     } satisfies KnowledgeBaseAnswerTranslationFragment,
     overrides,

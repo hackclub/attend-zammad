@@ -9,7 +9,7 @@ import { addBlockFloatingLabel } from './addBlockFloatingLabel.ts'
 import { addFloatingTextareaLabel } from './addFloatingTextareaLabel.ts'
 import { addStaticFloatingLabel } from './addStaticFloatingLabel.ts'
 
-export const addButtonVariants = (classes: Classes = {}): Classes => {
+const addButtonVariants = (classes: Classes = {}): Classes => {
   return extendClasses(classes, {
     wrapper: 'relative',
     input:
@@ -45,7 +45,7 @@ const getCoreClasses: FormThemeExtension = (classes: FormThemeClasses) => {
     datetime: addAbsoluteFloatingLabel(classes.datetime),
     editor: addFloatingTextareaLabel(
       extendClasses(classes.editor, {
-        input: 'min-h-[80px]',
+        input: 'min-h-[96px] p-2',
       }),
     ),
     textarea: addFloatingTextareaLabel(

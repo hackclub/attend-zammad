@@ -83,6 +83,82 @@ RSpec.describe Selector::Sql do
     end
   end
 
+  describe 'Overview condition Date field = TODAY calculated incorrectly #6464', db_strategy: :reset do
+    let(:agent)     { create(:agent, groups: [Group.first]) }
+    let(:attribute) { create(:object_manager_attribute_date, object_name: 'Ticket') }
+    let(:today)     { Date.parse(local_time) }
+    let(:offsets)   { -2..2 }
+    let(:tickets)   { offsets.index_with { |offset| create(:ticket, group: Group.first, attribute.name => today + offset) } }
+
+    before do
+      Setting.set('timezone_default', timezone)
+      travel_to Time.find_zone(timezone).parse(local_time)
+      attribute
+      ObjectManager::Attribute.migration_execute
+      Ticket.destroy_all
+      tickets
+    end
+
+    shared_examples 'finding the tickets dated' do |operator, offsets, range: nil|
+      it "finds the tickets dated #{offsets} days from today with '#{operator}'" do
+        condition = {
+          operator:   'AND',
+          conditions: [
+            {
+              name:     "ticket.#{attribute.name}",
+              operator: operator,
+              range:    range,
+              value:    range && '1',
+            }.compact,
+          ],
+        }
+
+        _, result = Ticket.selectors(condition, { current_user: agent })
+
+        expect(result).to match_array(tickets.values_at(*offsets))
+      end
+    end
+
+    shared_examples 'comparing against dates in the system timezone' do
+      include_examples 'finding the tickets dated', 'today', [0]
+      include_examples 'finding the tickets dated', 'within last (relative)', [-1, 0], range: 'day'
+      include_examples 'finding the tickets dated', 'within next (relative)', [0, 1], range: 'day'
+      include_examples 'finding the tickets dated', 'before (relative)', [-2, -1], range: 'day'
+      include_examples 'finding the tickets dated', 'after (relative)', [1, 2], range: 'day'
+      include_examples 'finding the tickets dated', 'till (relative)', [-2, -1, 0, 1], range: 'day'
+      include_examples 'finding the tickets dated', 'from (relative)', [-1, 0, 1, 2], range: 'day'
+    end
+
+    context 'with a timezone behind UTC, late in the evening' do
+      let(:timezone)   { 'America/Chicago' }
+      let(:local_time) { '2026-10-16 23:30' }
+
+      include_examples 'comparing against dates in the system timezone'
+    end
+
+    context 'with a timezone ahead of UTC, shortly after midnight' do
+      let(:timezone)   { 'Europe/Berlin' }
+      let(:local_time) { '2026-10-16 00:30' }
+
+      include_examples 'comparing against dates in the system timezone'
+    end
+
+    context 'with a timezone ahead of UTC, shortly after midnight on the day after a DST change' do
+      let(:timezone)   { 'Europe/Berlin' }
+      let(:local_time) { '2026-03-30 00:30' }
+
+      include_examples 'comparing against dates in the system timezone'
+    end
+
+    context 'with a timezone ahead of UTC, shortly after midnight on the first day of a month' do
+      let(:timezone)   { 'Europe/Berlin' }
+      let(:local_time) { '2026-05-01 00:30' }
+      let(:offsets)    { [-31, -30, -29] }
+
+      include_examples 'finding the tickets dated', 'before (relative)', [-31, -30], range: 'month'
+    end
+  end
+
   describe 'Expert mode overview not working when using "owner is me" OR "subscribe is me #4547' do
     let(:agent)    { create(:agent, groups: [Group.first]) }
     let(:ticket_1) { create(:ticket, owner: agent, group: Group.first) }
@@ -263,6 +339,51 @@ RSpec.describe Selector::Sql do
 
       count, = Ticket.selectors(condition, { current_user: agent })
       expect(count).to eq(1)
+    end
+  end
+
+  describe '#repeats_rows?' do
+    let(:agent) { create(:agent) }
+
+    def repeats_rows?(condition)
+      instance = described_class.new(selector: condition, options: { current_user: agent }, target_class: Ticket)
+      instance.get
+
+      instance.repeats_rows?
+    end
+
+    it 'is false without a join' do
+      expect(repeats_rows?({ 'ticket.state_id' => { operator: 'is', value: Ticket::State.pluck(:id) } })).to be(false)
+    end
+
+    {
+      'customer.vip'      => { operator: 'is', value: true },
+      'organization.name' => { operator: 'contains', value: 'Zammad' },
+      'owner.email'       => { operator: 'contains', value: 'example.com' },
+      'ticket_state.name' => { operator: 'is', value: 'new' },
+    }.each do |name, condition|
+      it "is false for #{name}, which joins a single row" do
+        expect(repeats_rows?({ name => condition })).to be(false)
+      end
+    end
+
+    {
+      'article.from'            => { operator: 'contains', value: 'example.com' },
+      'ticket.tags'             => { operator: 'contains one', value: 'important' },
+      'ticket.mention_user_ids' => { pre_condition: 'current_user.id', operator: 'is', value: [] },
+    }.each do |name, condition|
+      it "is true for #{name}, which joins a row per match" do
+        expect(repeats_rows?({ name => condition })).to be(true)
+      end
+    end
+
+    it 'is true when a join of both kinds is used' do
+      condition = {
+        'customer.vip' => { operator: 'is', value: true },
+        'article.from' => { operator: 'contains', value: 'example.com' },
+      }
+
+      expect(repeats_rows?(condition)).to be(true)
     end
   end
 
@@ -1120,11 +1241,111 @@ RSpec.describe Selector::Sql do
         end
       end
     end
+
+    describe 'ticket.checklist_existing', current_user_id: 1 do
+      let(:name) { 'ticket.checklist_existing' }
+
+      shared_examples 'finding tickets with a non-empty checklist' do
+        context 'when the ticket has no checklist' do
+          before { ticket }
+
+          include_examples 'does not find the ticket'
+        end
+
+        context 'when the ticket has an empty checklist' do
+          before { create(:checklist, :empty, ticket:) }
+
+          include_examples 'does not find the ticket'
+        end
+
+        context 'when the ticket has a checklist with items' do
+          before { create(:checklist, ticket:) }
+
+          include_examples 'finds the ticket'
+        end
+      end
+
+      shared_examples 'finding tickets without a non-empty checklist' do
+        context 'when the ticket has no checklist' do
+          before { ticket }
+
+          include_examples 'finds the ticket'
+        end
+
+        context 'when the ticket has an empty checklist' do
+          before { create(:checklist, :empty, ticket:) }
+
+          include_examples 'finds the ticket'
+        end
+
+        context 'when the ticket has a checklist with items' do
+          before { create(:checklist, ticket:) }
+
+          include_examples 'does not find the ticket'
+        end
+      end
+
+      describe "operator 'is'" do
+        let(:operator) { 'is' }
+
+        context "with value 'true'" do
+          let(:value) { 'true' }
+
+          include_examples 'finding tickets with a non-empty checklist'
+        end
+
+        context 'with value true' do
+          let(:value) { true }
+
+          include_examples 'finding tickets with a non-empty checklist'
+        end
+
+        context "with value 'false'" do
+          let(:value) { 'false' }
+
+          include_examples 'finding tickets without a non-empty checklist'
+        end
+
+        context 'with value false' do
+          let(:value) { false }
+
+          include_examples 'finding tickets without a non-empty checklist'
+        end
+      end
+
+      describe "operator 'is not'" do
+        let(:operator) { 'is not' }
+
+        context "with value 'true'" do
+          let(:value) { 'true' }
+
+          include_examples 'finding tickets without a non-empty checklist'
+        end
+
+        context 'with value true' do
+          let(:value) { true }
+
+          include_examples 'finding tickets without a non-empty checklist'
+        end
+
+        context "with value 'false'" do
+          let(:value) { 'false' }
+
+          include_examples 'finding tickets with a non-empty checklist'
+        end
+
+        context 'with value false' do
+          let(:value) { false }
+
+          include_examples 'finding tickets with a non-empty checklist'
+        end
+      end
+    end
   end
 
   describe '.valid?' do
     let(:block_operator) { 'AND' }
-    let(:instance) { described_class.new(selector: { operator: block_operator, conditions: [ condition ] }, options: {}) }
+    let(:instance)       { described_class.new(selector: { operator: block_operator, conditions: [ condition ] }, options: {}) }
 
     context 'with valid conditions' do
       let(:condition) do
@@ -1132,6 +1353,20 @@ RSpec.describe Selector::Sql do
           name:          'ticket.organization_id',
           operator:      'is',
           pre_condition: 'not_set',
+        }
+      end
+
+      it 'validates' do
+        expect(instance.valid?).to be true
+      end
+    end
+
+    context 'with checklist existing condition' do
+      let(:condition) do
+        {
+          name:     'ticket.checklist_existing',
+          operator: 'is',
+          value:    'true',
         }
       end
 
@@ -1252,6 +1487,90 @@ RSpec.describe Selector::Sql do
     end
   end
 
+  describe 'Error 500 if overview with "out of office replacement" filter is set to "is not" and "specific user" #6653' do
+    let(:group)                 { create(:group) }
+    let(:agent)                 { create(:agent, groups: [group]) }
+    let(:agent_ooo)             { create(:agent, :ooo, groups: [group], ooo_agent: agent_ooo_replacement) }
+    let(:agent_ooo_replacement) { create(:agent, groups: [group]) }
+    let(:ticket_agent)          { create(:ticket, group: group, owner: agent) }
+    let(:ticket_agent_ooo)      { create(:ticket, group: group, owner: agent_ooo) }
+
+    before do
+      ticket_agent
+      ticket_agent_ooo
+    end
+
+    context 'with a specific user' do
+      let(:condition) do
+        {
+          'ticket.out_of_office_replacement_id': {
+            operator:         'is not',
+            pre_condition:    'specific',
+            value:            value,
+            value_completion: ''
+          }
+        }
+      end
+
+      context 'when the user is an out of office replacement' do
+        let(:value) { [agent_ooo_replacement.id.to_s] }
+
+        it 'excludes the tickets of the replaced agent' do
+          _, result = Ticket.selectors(condition, { current_user: agent })
+
+          expect(result).to contain_exactly(ticket_agent)
+        end
+      end
+
+      context 'when multiple users are selected' do
+        let(:value) { [agent.id.to_s, agent_ooo_replacement.id.to_s] }
+
+        it 'excludes the tickets of the replaced agent' do
+          _, result = Ticket.selectors(condition, { current_user: agent })
+
+          expect(result).to contain_exactly(ticket_agent)
+        end
+      end
+
+      context 'when the user is no out of office replacement' do
+        let(:value) { [agent.id.to_s] }
+
+        it 'excludes no tickets' do
+          _, result = Ticket.selectors(condition, { current_user: agent })
+
+          expect(result).to contain_exactly(ticket_agent, ticket_agent_ooo)
+        end
+      end
+    end
+
+    context 'with the current user' do
+      let(:condition) do
+        {
+          'ticket.out_of_office_replacement_id': {
+            operator:      'is not',
+            pre_condition: 'current_user.id',
+          }
+        }
+      end
+
+      context 'when the user is an out of office replacement' do
+        it 'excludes the tickets of the replaced agent' do
+          _, result = Ticket.selectors(condition, { current_user: agent_ooo_replacement })
+
+          expect(result).to contain_exactly(ticket_agent)
+        end
+      end
+
+      context 'when the user is no out of office replacement' do
+        it 'excludes no tickets' do
+          _, result = Ticket.selectors(condition, { current_user: agent })
+
+          expect(result).to contain_exactly(ticket_agent, ticket_agent_ooo)
+        end
+      end
+    end
+  end
+
   describe 'Performance: Improve tags performance when only one tag is used' do
     it 'does optimize the sql when one element is set' do
       sql, = Ticket.selector2sql({
@@ -1359,10 +1678,10 @@ RSpec.describe Selector::Sql do
     end
 
     describe 'ticket create' do
-      it 'matches created tickets depending on condition and current user', :aggregate_failures do # rubocop:disable RSpec/ExampleLength
+      before do
         Ticket.destroy_all
 
-        ticket1 = Ticket.create!(
+        Ticket.create!(
           title:         'some title1',
           group:         group,
           customer_id:   customer1.id,
@@ -1374,12 +1693,9 @@ RSpec.describe Selector::Sql do
           updated_by_id: 1,
           created_by_id: 1,
         )
-        expect(ticket1).to be_a(Ticket)
-        expect(ticket1.customer.id).to eq(customer1.id)
-        expect(ticket1.organization.id).to eq(organization1.id)
         travel 1.second
 
-        ticket2 = Ticket.create!(
+        Ticket.create!(
           title:         'some title2',
           group:         group,
           customer_id:   customer2.id,
@@ -1390,9 +1706,6 @@ RSpec.describe Selector::Sql do
           updated_by_id: 1,
           created_by_id: 1,
         )
-        expect(ticket2).to be_a(Ticket)
-        expect(ticket2.customer.id).to eq(customer2.id)
-        expect(ticket2.organization_id).to be_nil
         travel 1.second
 
         ticket3 = Ticket.create!(
@@ -1407,12 +1720,10 @@ RSpec.describe Selector::Sql do
           created_by_id: 1,
         )
         ticket3.update_columns(escalation_at: '2015-02-06 10:00:00')
-        expect(ticket3).to be_a(Ticket)
-        expect(ticket3.customer.id).to eq(customer2.id)
-        expect(ticket3.organization_id).to be_nil
         travel 1.second
+      end
 
-        # search not matching
+      it 'does not match tickets with a non-existing state', :aggregate_failures do
         condition = {
           'ticket.state_id' => {
             operator: 'is',
@@ -1428,10 +1739,11 @@ RSpec.describe Selector::Sql do
         ticket_count, = Ticket.selectors(condition, limit: 10, current_user: customer1)
         expect(ticket_count).to eq(0)
 
-        ticket_count, = Ticket.selectors(condition, limit: 10, current_user: customer1)
+        ticket_count, = Ticket.selectors(condition, limit: 10, current_user: customer2)
         expect(ticket_count).to eq(0)
+      end
 
-        # search matching with empty value / missing key
+      it 'matches all tickets for empty or missing values', :aggregate_failures do # rubocop:disable RSpec/ExampleLength
         condition = {
           'ticket.group_id' => {
             operator: 'is',
@@ -1509,8 +1821,9 @@ RSpec.describe Selector::Sql do
 
         ticket_count, = Ticket.selectors(condition, limit: 10, current_user: customer2)
         expect(ticket_count).to be_nil
+      end
 
-        # search matching
+      it 'matches tickets by state', :aggregate_failures do # rubocop:disable RSpec/ExampleLength
         condition = {
           'ticket.group_id' => {
             operator: 'is',
@@ -1582,8 +1895,9 @@ RSpec.describe Selector::Sql do
 
         ticket_count, = Ticket.selectors(condition, limit: 10, current_user: customer2)
         expect(ticket_count).to eq(1)
+      end
 
-        # search - created_at
+      it 'matches tickets by created_at', :aggregate_failures do # rubocop:disable RSpec/ExampleLength
         condition = {
           'ticket.group_id'   => {
             operator: 'is',
@@ -1740,8 +2054,9 @@ RSpec.describe Selector::Sql do
 
         ticket_count, = Ticket.selectors(condition, limit: 10, current_user: customer2)
         expect(ticket_count).to eq(2)
+      end
 
-        # search - updated_at
+      it 'matches tickets by updated_at', :aggregate_failures do # rubocop:disable RSpec/ExampleLength
         condition = {
           'ticket.group_id'   => {
             operator: 'is',
@@ -1898,11 +2213,13 @@ RSpec.describe Selector::Sql do
 
         ticket_count, = Ticket.selectors(condition, limit: 10, current_user: customer2)
         expect(ticket_count).to eq(2)
+      end
 
-        # invalid conditions
+      it 'raises an error for invalid conditions' do
         expect { Ticket.selectors(nil, limit: 10) }.to raise_error(RuntimeError)
+      end
 
-        # search with customers
+      it 'matches tickets by customer', :aggregate_failures do
         condition = {
           'ticket.group_id' => {
             operator: 'is',
@@ -1946,8 +2263,9 @@ RSpec.describe Selector::Sql do
 
         ticket_count, = Ticket.selectors(condition, limit: 10, current_user: customer2)
         expect(ticket_count).to eq(2)
+      end
 
-        # search with organizations
+      it 'matches tickets by organization', :aggregate_failures do # rubocop:disable RSpec/ExampleLength
         condition = {
           'ticket.group_id'   => {
             operator: 'is',
@@ -2022,8 +2340,9 @@ RSpec.describe Selector::Sql do
 
         ticket_count, = Ticket.selectors(condition, limit: 10, current_user: customer2)
         expect(ticket_count).to eq(0)
+      end
 
-        # with owner/customer/org
+      it 'matches tickets by specific or unset owner', :aggregate_failures do # rubocop:disable RSpec/ExampleLength
         condition = {
           'ticket.group_id' => {
             operator: 'is',
@@ -2113,7 +2432,9 @@ RSpec.describe Selector::Sql do
 
         ticket_count, = Ticket.selectors(condition, limit: 10, current_user: customer2)
         expect(ticket_count).to eq(0)
+      end
 
+      it 'matches tickets by pre conditions of the current user', :aggregate_failures do # rubocop:disable RSpec/ExampleLength
         UserInfo.current_user_id = agent1.id
         condition = {
           'ticket.group_id' => {
@@ -2269,7 +2590,6 @@ RSpec.describe Selector::Sql do
 
         ticket_count, = Ticket.selectors(condition, limit: 10)
         expect(ticket_count).to eq(0)
-        travel_back
       end
     end
 

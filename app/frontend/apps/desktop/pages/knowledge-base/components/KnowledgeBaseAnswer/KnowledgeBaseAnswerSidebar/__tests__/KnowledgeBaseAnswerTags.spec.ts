@@ -47,7 +47,11 @@ const answer = (tags: string[] | null): KnowledgeBaseAnswerHeader =>
       kbLocale: {
         __typename: 'KnowledgeBaseLocale',
         id: convertToGraphQLId('KnowledgeBase::Locale', 1),
-        systemLocale: { __typename: 'Locale', locale: 'en-us' },
+        systemLocale: {
+          __typename: 'Locale',
+          id: convertToGraphQLId('Locale', 'en-us'),
+          locale: 'en-us',
+        },
       },
     },
     category: {
@@ -122,7 +126,12 @@ describe('KnowledgeBaseAnswerTags', () => {
 
       const view = renderTags(['vip', 'billing'], true)
 
-      await view.events.click(view.getAllByRole('button', { name: 'Remove this tag' })[0])
+      const removeButton = view.getAllByRole('button', { name: 'Remove this tag' })[0]
+
+      // The click itself removes the tag, with no dialog, so the button stays red.
+      expect(removeButton).toHaveClass('bg-red-400')
+
+      await view.events.click(removeButton)
 
       const calls = await waitForTagAssignmentRemoveMutationCalls()
 
@@ -134,7 +143,7 @@ describe('KnowledgeBaseAnswerTags', () => {
       const { notify } = useNotifications()
 
       expect(notify).toHaveBeenCalledWith({
-        id: 'knowledge-base-answer-tag-removed',
+        id: 'tag-removed',
         message: 'Tag removed successfully.',
         type: NotificationTypes.Success,
       })
@@ -166,7 +175,7 @@ describe('KnowledgeBaseAnswerTags', () => {
       const { notify } = useNotifications()
 
       expect(notify).toHaveBeenCalledWith({
-        id: 'knowledge-base-answer-tag-added',
+        id: 'tag-added',
         message: 'Tag added successfully.',
         type: NotificationTypes.Success,
       })

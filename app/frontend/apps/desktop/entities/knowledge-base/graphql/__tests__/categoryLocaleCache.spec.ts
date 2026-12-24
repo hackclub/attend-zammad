@@ -33,7 +33,7 @@ const data = (
           kbLocale: {
             __typename: 'KnowledgeBaseLocale',
             id: convertToGraphQLId('KnowledgeBase::Locale', internalId),
-            systemLocale: { __typename: 'Locale', locale: localeCode },
+            systemLocale: { __typename: 'Locale', id: convertToGraphQLId('Locale', localeCode), locale: localeCode },
           },
         },
         visibility,
@@ -42,6 +42,7 @@ const data = (
         categoryIcon: 'folder',
         position: 0,
         isDeletable: true,
+        directAnswerCount: answerCount,
         directSubcategoryCount: 0,
         breadcrumb: [],
         policy: {
@@ -51,7 +52,7 @@ const data = (
           createSubcategory: true,
           createAnswer: true,
           updateAnswer: true,
-          permissions: [],
+          destroyAnswer: true,
         },
       },
     ],

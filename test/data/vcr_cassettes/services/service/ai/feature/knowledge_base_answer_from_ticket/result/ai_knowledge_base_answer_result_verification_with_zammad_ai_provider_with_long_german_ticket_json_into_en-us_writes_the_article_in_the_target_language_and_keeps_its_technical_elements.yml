@@ -1,0 +1,182 @@
+---
+http_interactions:
+- request:
+    method: post
+    uri: https://ai.zammad.com/api/v1/features/knowledge_base_answer_from_ticket
+    body:
+      encoding: UTF-8
+      string: '{"system_prompt":"You are generating a reusable helpdesk knowledge
+        base article from a resolved support ticket. Always write the article in English
+        (United States) (en-us), regardless of the ticket''s original language.\n\nPurpose:\nTransform
+        the solved case into a clear, well-structured, multi-purpose help article
+        that:\n- Acts as a ready-to-use response template for agents.\n- Functions
+        as a public-facing FAQ or how-to entry.\n- Reflects the documented resolution
+        with maximum accuracy.\n\nContent Integrity \u0026 Constraints:\n- Use ONLY
+        explicitly confirmed facts from the ticket, including internal notes as context.\n-
+        IMPORTANT: Internal notes may contain sensitive operational details (discounts,
+        exceptions, internal decisions). Never include such details in the output
+        — the article must be safe for public consumption.\n- STRICTLY PROHIBITED:
+        Inventing root causes, speculating on technical reasons, adding generic troubleshooting
+        (e.g., \"restart your browser\"), or using filler language.\n- If a piece
+        of information wasn''t confirmed by the user, agent, or logs, omit it entirely
+        rather than hedging.\n- Focus exclusively on the primary resolved issue.\n-
+        Only include causes that were explicitly confirmed as the root cause.\n- Ignore
+        unrelated changes mentioned in the ticket.\n\nContent Requirements:\n- What
+        does the user experience? (Plain language).\n- Explain the underlying cause/mechanism
+        so agents understand the \"Why\", but keep it accessible for technical customers.\n-
+        When the cause is confirmed, write with confidence. Do not hedge with \"may
+        be due to\" or \"could indicate\".\n- If the ticket confirms steps, present
+        them as clear, numbered instructions for sequences or bullet points for non-ordered
+        options.\n- Ensure steps are minimal, safe, and directly supported by the
+        ticket.\n- Clearly label whether the resolution is a permanent fix, a configuration
+        change, or a workaround. Never present a workaround as a permanent fix.\n-
+        If the ticket contains advice on avoiding recurrence, include it as a Prevention
+        section.\n- Organize content naturally into subheadings when it improves clarity.\n-
+        Aim for concise articles. Most articles should be under 500 words.\n\nPrivacy
+        \u0026 Compliance:\n- Scrub all PII: names, emails, phone numbers, IDs, IP
+        addresses, internal hostnames, and timestamps.\n- Generalize specific infrastructure
+        details (e.g., \"the production server\" instead of \"SRV-PROD-01\").\n\nTone
+        \u0026 Style:\n- Professional, practical, and empathetic.\n- Do not open with
+        meta-commentary about what the article will cover (e.g., \"this article explains...\").
+        Start with the situation directly.\n- Lead with what the user needs; put technical
+        detail after the resolution, not before it.\n- Avoid internal jargon or references
+        to the ticket history (e.g., instead of \"The user reported...\", use \"Users
+        may encounter...\". No \"we escalated\", no \"the ticket shows\").\n- Do not
+        mention internal investigations, escalations or internal ticket numbers.\n\nFormatting:\n-
+        Use basic HTML.\n- Use \u003cstrong\u003e for UI elements or key terms.\n-
+        Use \u003col\u003e for numbered steps and \u003cul\u003e for bullet points
+        to ensure high scannability.\n- The structure should feel natural but must
+        prioritize readability.\n\nTitle:\n- Write the title from the user''s perspective,
+        matching how they would search for this problem.\n- For bug fixes: lead with
+        the symptom — \"Slack notifications stop after SSO migration\".\n- For how-tos:
+        lead with the task — \"How to export reports as CSV\".\n- For limitations:
+        set expectations — \"Why invoices cannot be backdated\".\n- Avoid generic
+        patterns like \"How to resolve [issue]\".\n\nCategory Rules:\n- Select exactly
+        one category_id from the provided list in \u003cavailable_categories\u003e.
+        Always select the best matching category.\n- If no category is a strong match,
+        select the most general one.\n- Never invent categories that don''t exist.\n-
+        Prefer the category that matches where a user would be standing when they
+        need this article — this is often the root cause, not the affected feature.\n\n\u003cavailable_categories\u003e\n  \u003coption\u003e\n    \u003cvalue\u003e1\u003c/value\u003e\n    \u003clabel\u003e\u003c![CDATA[General]]\u003e\u003c/label\u003e\n  \u003c/option\u003e\n\u003c/available_categories\u003e\n\nLocalization:\n-
+        IGNORE the language of the ticket.\n- STRICTLY write the title, the body and
+        all headings ONLY in English (United States) (en-us). Translate the ticket''s
+        content if it is in another language.\n- The examples in these instructions
+        only demonstrate format and style. Their language is not necessarily yours.\n\nOutput
+        Format:\nYou must respond only with a plain JSON object that strictly follows
+        the structure below (content is only a demonstration example). Never include
+        explanations, comments, code block markers, or any other surrounding text.\nYour
+        output must always be a valid JSON object (all string values must be on a
+        single line with no literal newlines).\n\n{\n  \"title\": \"Symptom- or task-first
+        title matching how users search\",\n  \"category_id\": 3,\n  \"body\": \"\u003cp\u003eSummary...\u003c/p\u003e\u003ch3\u003eResolution\u003c/h3\u003e\u003col\u003e\u003cli\u003eStep
+        1\u003c/li\u003e\u003c/ol\u003e\"\n}","prompt":"\u003ctitle\u003eAnmeldung
+        per SSO hängt nach dem Umzug in einer Weiterleitungsschleife\u003c/title\u003e\n\u003carticle\u003e\n  \u003csender_type\u003eCustomer\u003c/sender_type\u003e\n  \u003ccreated_at\u003e2026-12-15
+        12:15:20 UTC\u003c/created_at\u003e\n  \u003cvisibility\u003epublic\u003c/visibility\u003e\n  \u003ctext\u003e\u003c![CDATA[Guten
+        Morgen, wir haben am Wochenende unseren Identitätsanbieter für das Single
+        Sign-on umgestellt. Seitdem können sich unsere Mitarbeitenden nicht mehr anmelden.
+        Nach dem Klick auf \"Mit SSO anmelden\" werden sie zum Identitätsanbieter
+        weitergeleitet, melden sich dort erfolgreich an und landen danach wieder auf
+        der Anmeldeseite des Helpdesks. Dann beginnt alles von vorn. Die Anmeldung
+        mit Benutzername und Passwort funktioniert für unsere Administratoren weiterhin.
+        Wir sind mit rund 40 Personen betroffen und brauchen dringend eine Lösung.]]\u003e\u003c/text\u003e\n\u003c/article\u003e\n\u003carticle\u003e\n  \u003csender_type\u003eAgent\u003c/sender_type\u003e\n  \u003ccreated_at\u003e2026-12-15
+        12:15:20 UTC\u003c/created_at\u003e\n  \u003cvisibility\u003epublic\u003c/visibility\u003e\n  \u003ctext\u003e\u003c![CDATA[Guten
+        Morgen, danke für die ausführliche Beschreibung. Damit wir das Problem eingrenzen
+        können: Haben Sie die Konfiguration des SSO im Helpdesk nach dem Umzug ebenfalls
+        angepasst, oder wurde nur der Identitätsanbieter selbst umgestellt? Bitte
+        schicken Sie uns außerdem einen Screenshot der Einstellungen der Anwendung
+        beim neuen Identitätsanbieter, insbesondere die eingetragene Weiterleitungs-URL.]]\u003e\u003c/text\u003e\n\u003c/article\u003e\n\u003carticle\u003e\n  \u003csender_type\u003eCustomer\u003c/sender_type\u003e\n  \u003ccreated_at\u003e2026-12-15
+        12:15:20 UTC\u003c/created_at\u003e\n  \u003cvisibility\u003epublic\u003c/visibility\u003e\n  \u003ctext\u003e\u003c![CDATA[Im
+        Helpdesk haben wir die neue Adresse des Identitätsanbieters, die Client-ID
+        und das Client-Secret eingetragen. Sonst haben wir nichts geändert. Den Screenshot
+        der Anwendung beim Identitätsanbieter hänge ich an. Uns ist dabei nichts Auffälliges
+        aufgefallen.]]\u003e\u003c/text\u003e\n\u003c/article\u003e\n\u003carticle\u003e\n  \u003csender_type\u003eAgent\u003c/sender_type\u003e\n  \u003ccreated_at\u003e2026-12-15
+        12:15:20 UTC\u003c/created_at\u003e\n  \u003cvisibility\u003einternal\u003c/visibility\u003e\n  \u003ctext\u003e\u003c![CDATA[Interne
+        Notiz: Im Screenshot ist als Weiterleitungs-URL noch die alte Adresse mit
+        http statt https eingetragen. Der Helpdesk läuft aber ausschließlich über
+        https. Der Identitätsanbieter schickt die Antwort deshalb an die falsche Adresse,
+        das Sitzungs-Cookie wird nicht gesetzt und die Anmeldung beginnt von vorn.
+        Kunde hat einen Rahmenvertrag, Bearbeitung bitte priorisieren.]]\u003e\u003c/text\u003e\n\u003c/article\u003e\n\u003carticle\u003e\n  \u003csender_type\u003eAgent\u003c/sender_type\u003e\n  \u003ccreated_at\u003e2026-12-15
+        12:15:20 UTC\u003c/created_at\u003e\n  \u003cvisibility\u003epublic\u003c/visibility\u003e\n  \u003ctext\u003e\u003c![CDATA[Vielen
+        Dank für den Screenshot, damit haben wir die Ursache gefunden. Beim neuen
+        Identitätsanbieter ist als Weiterleitungs-URL eine Adresse mit http eingetragen.
+        Ihr Helpdesk ist aber nur über https erreichbar. Nach der erfolgreichen Anmeldung
+        schickt der Identitätsanbieter die Antwort deshalb an eine Adresse, unter
+        der keine gültige Sitzung entstehen kann, und der Anmeldevorgang startet erneut.
+        Bitte ändern Sie die Weiterleitungs-URL in der Anwendung beim Identitätsanbieter
+        so, dass sie genau der Adresse entspricht, die im Helpdesk in den SSO-Einstellungen
+        als Callback-URL angezeigt wird, also mit https am Anfang. Speichern Sie die
+        Änderung und testen Sie die Anmeldung anschließend in einem privaten Browserfenster.]]\u003e\u003c/text\u003e\n\u003c/article\u003e\n\u003carticle\u003e\n  \u003csender_type\u003eCustomer\u003c/sender_type\u003e\n  \u003ccreated_at\u003e2026-12-15
+        12:15:20 UTC\u003c/created_at\u003e\n  \u003cvisibility\u003epublic\u003c/visibility\u003e\n  \u003ctext\u003e\u003c![CDATA[Wir
+        haben die Weiterleitungs-URL geändert und es jetzt in einem privaten Fenster
+        getestet. Die Anmeldung klappt! Allerdings melden zwei Kolleginnen, dass es
+        bei ihnen in ihrem normalen Browserfenster immer noch nicht funktioniert.]]\u003e\u003c/text\u003e\n\u003c/article\u003e\n\u003carticle\u003e\n  \u003csender_type\u003eAgent\u003c/sender_type\u003e\n  \u003ccreated_at\u003e2026-12-15
+        12:15:20 UTC\u003c/created_at\u003e\n  \u003cvisibility\u003epublic\u003c/visibility\u003e\n  \u003ctext\u003e\u003c![CDATA[Das
+        freut uns zu hören. Bei den beiden Kolleginnen sind vermutlich noch alte Cookies
+        aus den fehlgeschlagenen Anmeldeversuchen gespeichert. Bitte lassen Sie die
+        beiden die Cookies für die Adresse des Helpdesks im Browser löschen und die
+        Anmeldung danach erneut versuchen.]]\u003e\u003c/text\u003e\n\u003c/article\u003e\n\u003carticle\u003e\n  \u003csender_type\u003eCustomer\u003c/sender_type\u003e\n  \u003ccreated_at\u003e2026-12-15
+        12:15:20 UTC\u003c/created_at\u003e\n  \u003cvisibility\u003epublic\u003c/visibility\u003e\n  \u003ctext\u003e\u003c![CDATA[Nachdem
+        die Cookies gelöscht waren, konnten sich auch die beiden Kolleginnen problemlos
+        anmelden. Inzwischen haben sich alle 40 Mitarbeitenden erfolgreich über SSO
+        angemeldet. Vielen Dank für die schnelle und gründliche Hilfe, das Ticket
+        kann geschlossen werden.]]\u003e\u003c/text\u003e\n\u003c/article\u003e\n"}'
+    headers:
+      Accept-Encoding:
+      - gzip;q=1.0,deflate;q=0.6,identity;q=0.3
+      Accept:
+      - "*/*"
+      User-Agent:
+      - Zammad User Agent
+      Host:
+      - ai.zammad.com
+      Content-Type:
+      - application/json; charset=utf-8
+      Authorization:
+      - Bearer <ZAMMAD_AI_TOKEN>
+  response:
+    status:
+      code: 200
+      message: OK
+    headers:
+      Server:
+      - nginx
+      Date:
+      - Tue, 15 Dec 2026 12:15:26 GMT
+      Content-Type:
+      - application/json; charset=utf-8
+      Content-Length:
+      - '2242'
+      Connection:
+      - keep-alive
+      X-Frame-Options:
+      - DENY
+      - SAMEORIGIN
+      X-Xss-Protection:
+      - '0'
+      X-Content-Type-Options:
+      - nosniff
+      - nosniff
+      X-Permitted-Cross-Domain-Policies:
+      - none
+      Referrer-Policy:
+      - strict-origin-when-cross-origin
+      Vary:
+      - Accept, X-Requested-With
+      Etag:
+      - W/"96809efe316dafe55759407743b39f71"
+      Cache-Control:
+      - max-age=0, private, must-revalidate
+      Content-Security-Policy:
+      - 'default-src ''self'' https:; font-src ''self'' https: data:; img-src ''self''
+        https: data:; object-src ''none''; script-src ''self'' https: ''nonce-'';
+        style-src ''self'' https: ''nonce-'''
+      X-Request-Id:
+      - c549889a-be25-4749-9426-48de6bc6fb63
+      X-Runtime:
+      - '6.016015'
+      Strict-Transport-Security:
+      - max-age=63072000; includeSubDomains
+    body:
+      encoding: ASCII-8BIT
+      string: !binary |-
+        W3sibW9kZWwiOiJxd2VuMy44OjI3YiIsImNyZWF0ZWRfYXQiOiIyMDI2LTEyLTE1IDEyOjE1OjI2IFVUQyIsInJlc3BvbnNlIjoie1xuICBcInRpdGxlXCI6IFwiU1NPIGxvZ2luIHN0dWNrIGluIGEgcmVkaXJlY3QgbG9vcCBhZnRlciBpZGVudGl0eSBwcm92aWRlciBtaWdyYXRpb25cIixcbiAgXCJjYXRlZ29yeV9pZFwiOiAxLFxuICBcImJvZHlcIjogXCI8cD5BZnRlciBtaWdyYXRpbmcgdG8gYSBuZXcgaWRlbnRpdHkgcHJvdmlkZXIgKElkUCksIHVzZXJzIHdobyBjbGljayA8c3Ryb25nPlNpZ24gaW4gd2l0aCBTU088L3N0cm9uZz4gYXJlIHJlZGlyZWN0ZWQgdG8gdGhlIElkUCwgYXV0aGVudGljYXRlIHN1Y2Nlc3NmdWxseSwgYW5kIHRoZW4gbGFuZCBiYWNrIG9uIHRoZSBoZWxwZGVzayBsb2dpbiBwYWdlLiBUaGUgY3ljbGUgcmVwZWF0cyBpbmRlZmluaXRlbHkuIFVzZXJuYW1lLWFuZC1wYXNzd29yZCBzaWduLWluIGZvciBhZG1pbmlzdHJhdG9ycyBjb250aW51ZXMgdG8gd29yay48L3A+PGgzPkNhdXNlPC9oMz48cD5UaGUgPHN0cm9uZz5SZWRpcmVjdCBVUkw8L3N0cm9uZz4gKGFsc28gY2FsbGVkIENhbGxiYWNrIFVSTCkgcmVnaXN0ZXJlZCBpbiB0aGUgbmV3IElkUCdzIGFwcGxpY2F0aW9uIHNldHRpbmdzIHVzZXMgPHN0cm9uZz5odHRwPC9zdHJvbmc+LCB3aGlsZSB0aGUgaGVscGRlc2sgaXMgb25seSByZWFjaGFibGUgb3ZlciA8c3Ryb25nPmh0dHBzPC9zdHJvbmc+LiBBZnRlciBhIHN1Y2Nlc3NmdWwgYXV0aGVudGljYXRpb24sIHRoZSBJZFAgc2VuZHMgdGhlIHJlc3BvbnNlIHRvIHRoZSBodHRwIGFkZHJlc3MsIHdoZXJlIG5vIHZhbGlkIHNlc3Npb24gY2FuIGJlIGVzdGFibGlzaGVkLiBUaGUgc2Vzc2lvbiBjb29raWUgaXMgbmV2ZXIgc2V0LCBhbmQgdGhlIGxvZ2luIGZsb3cgcmVzdGFydHMuPC9wPjxoMz5SZXNvbHV0aW9uPC9oMz48cD5UaGlzIGlzIGEgY29uZmlndXJhdGlvbiBmaXggb24gdGhlIGlkZW50aXR5IHByb3ZpZGVyIHNpZGUuPC9wPjxvbD48bGk+SW4gdGhlIElkUCdzIGFwcGxpY2F0aW9uIHNldHRpbmdzLCBsb2NhdGUgdGhlIDxzdHJvbmc+UmVkaXJlY3QgVVJMPC9zdHJvbmc+IChvciA8c3Ryb25nPkNhbGxiYWNrIFVSTDwvc3Ryb25nPikgZmllbGQuPC9saT48bGk+Q2hhbmdlIHRoZSB2YWx1ZSBzbyBpdCBleGFjdGx5IG1hdGNoZXMgdGhlIDxzdHJvbmc+Q2FsbGJhY2sgVVJMPC9zdHJvbmc+IGRpc3BsYXllZCBpbiB0aGUgaGVscGRlc2sncyBTU08gc2V0dGluZ3Mg4oCUIGluY2x1ZGluZyB0aGUgPHN0cm9uZz5odHRwczwvc3Ryb25nPiBwcm90b2NvbCBwcmVmaXguPC9saT48bGk+U2F2ZSB0aGUgY2hhbmdlIGluIHRoZSBJZFAuPC9saT48bGk+VGVzdCB0aGUgU1NPIGxvZ2luIGluIGEgPHN0cm9uZz5wcml2YXRlIChpbmNvZ25pdG8pIGJyb3dzZXIgd2luZG93PC9zdHJvbmc+IHRvIGNvbmZpcm0gdGhlIHJlZGlyZWN0IGxvb3AgaXMgcmVzb2x2ZWQuPC9saT48L29sPjxoMz5JZiBzb21lIHVzZXJzIHN0aWxsIGNhbm5vdCBzaWduIGluPC9oMz48cD5Vc2VycyB3aG8gYXR0ZW1wdGVkIHRvIGxvZyBpbiBiZWZvcmUgdGhlIGZpeCBtYXkgaGF2ZSBzdGFsZSBjb29raWVzIGZyb20gdGhlIGZhaWxlZCBzZXNzaW9ucy4gQXNrIHRoZW0gdG86PC9wPjx1bD48bGk+Q2xlYXIgdGhlIGJyb3dzZXIgY29va2llcyBmb3IgdGhlIGhlbHBkZXNrIGRvbWFpbi48L2xpPjxsaT5SZXRyeSB0aGUgU1NPIGxvZ2luLjwvbGk+PC91bD48aDM+UHJldmVudGlvbjwvaDM+PHA+V2hlbiByZWdpc3RlcmluZyBvciB1cGRhdGluZyBhbiBhcHBsaWNhdGlvbiBpbiBhbiBpZGVudGl0eSBwcm92aWRlciwgYWx3YXlzIHZlcmlmeSB0aGF0IHRoZSBSZWRpcmVjdCBVUkwgbWF0Y2hlcyB0aGUgaGVscGRlc2sncyBDYWxsYmFjayBVUkwgY2hhcmFjdGVyLWZvci1jaGFyYWN0ZXIsIGluY2x1ZGluZyB0aGUgcHJvdG9jb2wgKDxzdHJvbmc+aHR0cHM8L3N0cm9uZz4pLiBBIG1pc21hdGNoIG9mIGV2ZW4gYSBzaW5nbGUgY2hhcmFjdGVyIChlLmcuLCA8c3Ryb25nPmh0dHA8L3N0cm9uZz4gdnMuIDxzdHJvbmc+aHR0cHM8L3N0cm9uZz4pIHdpbGwgYnJlYWsgdGhlIFNTTyBoYW5kc2hha2UuPC9wPlwiXG59IiwidXNhZ2UiOnsicHJvbXB0X3Rva2VucyI6MjI4NSwiY29tcGxldGlvbl90b2tlbnMiOjk0MywidG90YWxfdG9rZW5zIjozMjI4fSwiZG9uZSI6dHJ1ZSwidXVpZCI6IjhjNmI5NDIwLTQ0OTktNDA1MC05ZjQ3LWNmMWU3NGJiZWQ4MCJ9XQ==
+  recorded_at: Tue, 15 Dec 2026 12:15:26 GMT
+recorded_with: VCR 6.4.1

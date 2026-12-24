@@ -35,18 +35,9 @@ class Service::KnowledgeBase::Search < Service::Base
   # cannot crowd the categories out of their own count.
   MAX_RESULTS = 200
 
-  # Private Use Area code points. Elasticsearch's default is <em>…</em>, which cannot be told apart
-  # from the same characters occurring in the body text; the body is indexed as plain text (see
-  # KnowledgeBase::Answer::Translation::Content#search_index_attribute_lookup), so it can contain
-  # literal angle brackets. These cannot, which is what lets #segments split on them unambiguously.
-  HIGHLIGHT_START = "\u{E000}".freeze
-  HIGHLIGHT_END   = "\u{E001}".freeze
-
   # One fragment per field, long enough to read as a preview, and no_match_size so an answer whose
   # title matched still comes with the opening of its body rather than nothing.
   HIGHLIGHT_OPTIONS = {
-    pre_tags:            [HIGHLIGHT_START],
-    post_tags:           [HIGHLIGHT_END],
     number_of_fragments: 1,
     fragment_size:       200,
     no_match_size:       200,
@@ -59,7 +50,7 @@ class Service::KnowledgeBase::Search < Service::Base
   Result  = Struct.new(:item, :translation, :title_preview, :body_preview, :category_path, keyword_init: true)
   Segment = Struct.new(:text, :highlight, keyword_init: true)
 
-  attr_reader :query, :knowledge_base, :entity, :scope, :locale, :limit, :enriched
+  attr_reader :query, :knowledge_base, :entity, :scope, :locale, :limit, :enriched, :include_drafts_and_archived, :raise_on_failure
 
   # `entity` is the kind of content to search, one of ENTITY_MODELS' keys. `scope` is the category
   #   to search within (its whole subtree), `locale` the resolved KnowledgeBase::Locale being
@@ -70,20 +61,29 @@ class Service::KnowledgeBase::Search < Service::Base
   #   and fires on every debounced keystroke — paying for 200 highlighted fragments and a category
   #   tree per keystroke is the cost that has to go. `limit` stays at MAX_RESULTS there on purpose,
   #   so its total count keeps meaning the same lower bound as the search page's.
-  def initialize(query:, knowledge_base:, entity:, scope: nil, locale: nil, limit: MAX_RESULTS, enriched: true)
-    @query          = query
-    @knowledge_base = knowledge_base
-    @entity         = entity
-    @scope          = scope
-    @locale         = locale
-    @limit          = limit
-    @enriched       = enriched
+  #
+  # `include_drafts_and_archived` false searches only the answers published internally or
+  #   publicly, as a reader would, for a caller that has no use for the others even where the user
+  #   may see them.
+  #
+  # `raise_on_failure` raises SearchIndexBackend::SearchFailedError where Elasticsearch did not run the search, for a
+  #   caller that has to tell that from a search without results.
+  def initialize(query:, knowledge_base:, entity:, scope: nil, locale: nil, limit: MAX_RESULTS, enriched: true, include_drafts_and_archived: true, raise_on_failure: false)
+    @query                       = query
+    @knowledge_base              = knowledge_base
+    @entity                      = entity
+    @scope                       = scope
+    @locale                      = locale
+    @limit                       = limit
+    @enriched                    = enriched
+    @include_drafts_and_archived = include_drafts_and_archived
+    @raise_on_failure            = raise_on_failure
   end
 
   def execute
     return empty if query.blank?
 
-    hits = backend.search(query, user: current_user)
+    hits = backend.search(query)
 
     preheat(hits)
 
@@ -108,32 +108,28 @@ class Service::KnowledgeBase::Search < Service::Base
 
   def backend
     SearchKnowledgeBaseBackend.new(
-      knowledge_base:    knowledge_base,
-      locale:            locale,
-      scope:             scope,
-      flavor:            flavor,
-      index:             translation_model.name,
+      knowledge_base:              knowledge_base,
+      locale:                      locale,
+      scope:                       scope,
+      flavor:                      flavor,
+      index:                       translation_model.name,
       # Both are needed: SearchKnowledgeBaseBackend#options_apply_pagination only forwards a limit
       #   to Elasticsearch when an offset is given too, and without one Elasticsearch answers with
       #   its own default of ten hits.
-      from:              0,
-      limit:             limit,
+      from:                        0,
+      limit:                       limit,
       # The nil is compacted away by SearchKnowledgeBaseBackend#initialize, and #options_apply_
       #   highlight skips the whole block once highlighting is off.
-      highlight_enabled: enriched,
-      highlight_options: enriched ? HIGHLIGHT_OPTIONS : nil,
+      highlight_enabled:           enriched,
+      highlight_options:           enriched ? HIGHLIGHT_OPTIONS : nil,
+      include_drafts_and_archived: include_drafts_and_archived,
+      user:                        current_user,
+      raise_on_failure:            raise_on_failure,
     )
   end
 
-  # Derived rather than hardcoded to :agent. SearchKnowledgeBaseBackend#use_internal_assets? is
-  #   `flavor == :agent && granular_permissions?` with no role condition, so a user without any
-  #   knowledge base permission would be filtered through the granular category grants — of which
-  #   they have none — and see nothing, while KnowledgeBase::Answer.visible_to_user still lets them
-  #   browse published content. Mapping :public through keeps search and browsing in agreement.
-  #
-  # A side effect is that such a user searches with the public field list and therefore without the
-  #   title/tag weighting, which SearchKnowledgeBaseBackend applies to the agent flavor only so the
-  #   public help site's ranking stays untouched.
+  # Not hardcoded to :agent: a user without knowledge base permission keeps the help site's field
+  #   list and ranking, which the backend only changes for the agent flavor.
   def flavor
     ::KnowledgeBase.access_for_user(current_user) == :public ? :public : :agent
   end
@@ -247,10 +243,6 @@ class Service::KnowledgeBase::Search < Service::Base
   #   unhighlighted segment — which is also the whole story on the SQL fallback, where there are no
   #   highlights at all.
   #
-  # The index holds the texts HTML-escaped (the translations run them through `strip_tags` for the
-  #   legacy consumers, which render fragments as markup), so a fragment reads `Law &amp; order`.
-  #   The segments are plain text the client escapes itself, so undo that here — the fallback comes
-  #   straight from the database and is not escaped.
   # The fallback is a block rather than an argument because it costs: the body excerpt loads the
   #   translation's content row and runs the whole HTML body through html2text. As an argument Ruby
   #   evaluated it before this method could decide it was not wanted - per hit, for a preview the
@@ -261,7 +253,7 @@ class Service::KnowledgeBase::Search < Service::Base
 
     fragment = hit.dig(:highlight, field)&.first
 
-    return segments(unescape(fragment)) if fragment.present?
+    return segments(fragment) if fragment.present?
 
     fallback = yield
     return [] if fallback.blank?
@@ -275,22 +267,13 @@ class Service::KnowledgeBase::Search < Service::Base
   # Empty runs are dropped, so adjacent highlights do not produce a blank segment between them, and
   #   a sentinel without its closing counterpart marks the rest of the fragment rather than raising.
   def segments(fragment)
-    fragment.split(HIGHLIGHT_START).flat_map.with_index do |chunk, index|
+    fragment.split(SearchKnowledgeBaseBackend::HIGHLIGHT_START).flat_map.with_index do |chunk, index|
       next plain(chunk) if index.zero?
 
-      highlighted, _, rest = chunk.partition(HIGHLIGHT_END)
+      highlighted, _, rest = chunk.partition(SearchKnowledgeBaseBackend::HIGHLIGHT_END)
 
       marked(highlighted).concat(plain(rest))
     end
-  end
-
-  # Decoded by the same parser that escaped it on the way into the index (Rails strip_tags =
-  #   Loofah = Nokogiri) so every entity it emits (`&amp;`, `&lt;`, `&gt;`, and `&nbsp;` for a
-  #   non-breaking space, which CGI.unescapeHTML does not know) comes back as its character. The
-  #   fragment carries no tags — they were stripped before indexing — and the highlight sentinels
-  #   are private-use characters, untouched by it.
-  def unescape(fragment)
-    Nokogiri::HTML.fragment(fragment).text
   end
 
   def marked(text)

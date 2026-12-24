@@ -34,9 +34,9 @@ class CreateAIProviderConnections < ActiveRecord::Migration[8.0]
       t.boolean :default_ocr,                   null: false, default: false
       t.jsonb   :status,                        null: false, default: {}
 
-      t.timestamps limit: 3
+      t.timestamps precision: 3
 
-      t.index :name, unique: true
+      t.index 'LOWER(name)', unique: true, name: 'index_ai_provider_connections_on_name'
       t.index :default_chat
       t.index :default_embedding
       t.index :default_ocr
@@ -53,7 +53,7 @@ class CreateAIProviderConnections < ActiveRecord::Migration[8.0]
 
       t.jsonb :options, null: false, default: {}
 
-      t.timestamps limit: 3
+      t.timestamps precision: 3
 
       t.index :identifier, unique: true
     end

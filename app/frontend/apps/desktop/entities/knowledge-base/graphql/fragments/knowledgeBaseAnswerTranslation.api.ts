@@ -5,12 +5,14 @@ export const KnowledgeBaseAnswerTranslationFragmentDoc = gql`
     fragment knowledgeBaseAnswerTranslation on KnowledgeBaseAnswerTranslation {
   id
   title
+  maybeLocale
   visibility
   categoryTreeTranslation {
     id
     title
   }
   content {
+    id
     bodyExcerpt
   }
   answer {
@@ -24,7 +26,9 @@ export const KnowledgeBaseAnswerTranslationFragmentDoc = gql`
     }
   }
   kbLocale {
+    id
     systemLocale {
+      id
       locale
       name
     }

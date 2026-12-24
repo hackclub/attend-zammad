@@ -5,11 +5,13 @@ import { useElementSize } from '@vueuse/core'
 import { computed, toRef, useTemplateRef, type Ref } from 'vue'
 
 import CommonAlert from '#shared/components/CommonAlert/CommonAlert.vue'
+import type { AlertVariant } from '#shared/components/CommonAlert/types.ts'
 import { getAlertClasses } from '#shared/initializer/initializeAlertClasses.ts'
 
 import CommonLoader from '#desktop/components/CommonLoader/CommonLoader.vue'
 import { useStickyTopCalculator } from '#desktop/components/Form/fields/FieldEditor/useStickyTopCalculator.ts'
 import { useElementScroll } from '#desktop/composables/useElementScroll.ts'
+import { useOffsetBottomWithin } from '#desktop/composables/useOffsetBottomWithin.ts'
 
 import { HEADER_CONTENT_OUTER_CLASSES, HEADER_CONTENT_WIDTH_CLASSES } from './headerClasses.ts'
 import { type HeaderContentWidth } from './types.ts'
@@ -19,16 +21,18 @@ interface Props {
   // The page's content-loading state, so the header can skeleton in lockstep
   //   instead of flashing stale data.
   loading?: boolean
-  // Docks a warning alert below the header. Header and alert form one block that
+  // Docks an alert below the header. Header and alert form one block that
   //   slides and sticks together for the full and the compact header alike, like
   //   the ticket detail top bar's channel alert.
   alertMessage?: string
+  alertVariant?: Extract<AlertVariant, 'warning' | 'info'>
   contentWidth?: HeaderContentWidth
   noTitle?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
   contentWidth: 'wide',
+  alertVariant: 'warning',
 })
 
 const contentWidthClass = computed(() => HEADER_CONTENT_WIDTH_CLASSES[props.contentWidth])
@@ -42,13 +46,11 @@ const { height: fullBlockHeight } = useElementSize(useTemplateRef('full-wrapper'
   box: 'border-box',
 })
 
-const { height: compactBlockHeight } = useElementSize(
-  useTemplateRef('compact-wrapper'),
-  undefined,
-  {
-    box: 'border-box',
-  },
-)
+const compactWrapperElement = useTemplateRef('compact-wrapper')
+
+const { height: compactBlockHeight } = useElementSize(compactWrapperElement, undefined, {
+  box: 'border-box',
+})
 
 const { y } = useElementScroll(toRef(props, 'contentContainerElement') as Ref<HTMLDivElement>)
 
@@ -76,25 +78,40 @@ const hasMeasuredHeaderHeights = computed(
   () => fullBlockHeight.value > 0 && compactBlockHeight.value > 0,
 )
 
-// The compact header is stacked above the full header (higher z-index), so once it has fully
-// slid into place it takes over. Visibility and interactivity/a11y exposure are switched over
-// at the exact same point, so exactly one header is ever shown/focusable/clickable/announced.
-const isCompactHeaderVisible = computed(
-  () => hasMeasuredHeaderHeights.value && compactHeaderOffset.value > 0,
+// The breadcrumb is the title line of the compact header, whichever header fills the slot.
+const titleLineBottom = useOffsetBottomWithin(
+  () => (props.loading ? null : compactWrapperElement.value?.querySelector('nav')),
+  compactWrapperElement,
 )
 
-const absoluteContainerOffset = computed(
-  () => `${isCompactHeaderVisible.value ? 0 : compactHeaderOffset.value}px`,
+// The compact header is stacked above the full header (higher z-index), so it takes over as soon
+// as any of its title line is in view, before it has fully slid into place - content may be too
+// short to scroll that far. Interactivity/a11y exposure switches at the same point, so exactly
+// one header is ever focusable/clickable/announced. Each block is aria-hidden next to the inert
+// header it holds, as some accessibility tree readers (Playwright's role engine) ignore `inert`.
+const isCompactHeaderVisible = computed(
+  () => hasMeasuredHeaderHeights.value && compactHeaderOffset.value + titleLineBottom.value > 0,
 )
+
+const compactBlockTop = computed(() => Math.min(0, compactHeaderOffset.value))
+
+const absoluteContainerOffset = computed(() => `${compactBlockTop.value}px`)
+
+const fullBlockOffset = computed(() => Math.max(0, Math.min(y.value, fullBlockHeight.value)))
 
 // Pull the whole block — header plus any docked alert — clear of the viewport, so
 //   none of it lingers behind the compact header, whose background is translucent.
-const stickyContainerTop = computed(
-  () => `${-Math.max(0, Math.min(y.value, fullBlockHeight.value))}px`,
+const stickyContainerTop = computed(() => `${-fullBlockOffset.value}px`)
+
+const isFullBlockCovered = computed(
+  () =>
+    isCompactHeaderVisible.value &&
+    compactBlockTop.value + compactBlockHeight.value >=
+      fullBlockHeight.value - fullBlockOffset.value,
 )
 
 const alertBaseClasses = 'rounded-none bg-transparent! md:grid-cols-none md:justify-center'
-const alertTranslucentClasses = getAlertClasses().translucent?.warning
+const alertTranslucentClasses = computed(() => getAlertClasses().translucent?.[props.alertVariant])
 
 useStickyTopCalculator(compactBlockHeight, { offset: -1 }) // avoid joining with the top bar bottom border
 </script>
@@ -104,6 +121,7 @@ useStickyTopCalculator(compactBlockHeight, { offset: -1 }) // avoid joining with
     ref="compact-wrapper"
     class="absolute inset-x-0 top-0 z-30 print:hidden"
     data-test-id="knowledge-base-header-compact"
+    :aria-hidden="!isCompactHeaderVisible || undefined"
     :style="{
       transform: `translateY(${absoluteContainerOffset})`,
       width: compactHeaderWidth,
@@ -117,22 +135,25 @@ useStickyTopCalculator(compactBlockHeight, { offset: -1 }) // avoid joining with
       class="backdrop-blur-2xs"
       data-test-id="knowledge-base-header-alert-background"
     >
-      <CommonAlert class="px-5.5!" :class="alertBaseClasses" variant="warning">
+      <CommonAlert class="px-5.5!" :class="alertBaseClasses" :variant="alertVariant">
         {{ alertMessage }}
       </CommonAlert>
     </div>
   </div>
 
   <CommonLoader class="w-full" :loading="loading">
-    <!-- The compact header docks 30px before this block has fully slid out, and its
+    <!-- The compact header covers this block before it has fully slid out, and its
          translucent background would let the remainder — most visibly a docked alert —
          show through. Hide it rather than shrink that head start, so the compact header
-         still appears early. `visibility` keeps the block measured. -->
+         still appears early, but not before the remainder is covered, or the content
+         would flash through below the compact header. `visibility` keeps the block
+         measured. -->
     <div
       ref="full-wrapper"
       class="sticky inset-x-0 top-0 z-10 w-full print:visible! print:static"
-      :class="{ invisible: isCompactHeaderVisible }"
+      :class="{ invisible: isFullBlockCovered }"
       data-test-id="knowledge-base-header-full"
+      :aria-hidden="isCompactHeaderVisible || undefined"
       :style="{
         top: stickyContainerTop,
       }"
@@ -148,7 +169,7 @@ useStickyTopCalculator(compactBlockHeight, { offset: -1 }) // avoid joining with
         <CommonAlert
           class="basis-full px-0! print:hidden"
           :class="[alertBaseClasses, contentOuterClass, contentWidthClass]"
-          variant="warning"
+          :variant="alertVariant"
         >
           {{ alertMessage }}
         </CommonAlert>

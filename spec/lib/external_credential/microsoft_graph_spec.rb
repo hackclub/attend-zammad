@@ -134,6 +134,18 @@ RSpec.describe ExternalCredential::MicrosoftGraph do
           expect(existing_channel.reload.options.dig(:outbound, :options, :user)).to eq('zammad@outlook.com')
         end
       end
+
+      context 'when reauthenticating a shared mailbox channel', :aggregate_failures do
+        let(:shared_mailbox)   { 'shared@example.com' }
+        let(:existing_channel) { create(:microsoft_graph_channel, microsoft_user: email_address, microsoft_shared_mailbox: shared_mailbox) }
+
+        it 'keeps the shared mailbox for both inbound and outbound' do
+          described_class.link_account(request_token, authorization_payload.merge(channel_id: existing_channel.id))
+
+          expect(existing_channel.reload.options.dig(:inbound, :options, :shared_mailbox)).to eq(shared_mailbox)
+          expect(existing_channel.reload.options.dig(:outbound, :options, :shared_mailbox)).to eq(shared_mailbox)
+        end
+      end
     end
 
     context 'when running as an online service with a multi_tenant_app credential (PKCE)' do
@@ -166,6 +178,38 @@ RSpec.describe ExternalCredential::MicrosoftGraph do
       end
     end
 
+    context 'when signing in for notification delivery' do
+      before do
+        stub_request(:post, token_url).to_return(status: 200, body: token_response_payload.to_json, headers: {})
+        allow(EmailHelper::Probe).to receive(:outbound).and_return({ result: 'ok' })
+
+        create(:external_credential, name: provider, credentials: { client_id: client_id, client_secret: client_secret })
+      end
+
+      it 'creates the notification channel only', :aggregate_failures do
+        channel = nil
+
+        expect { channel = described_class.link_account(request_token, authorization_payload.merge(notification: true)) }
+          .to not_change(Channel.in_area('MicrosoftGraph::Account'), :count)
+          .and not_change(EmailAddress, :count)
+
+        expect(channel).to have_attributes(area: 'Email::Notification', active: true)
+        expect(channel.options).to include(
+          'outbound' => include(
+            'adapter' => 'microsoft_graph_outbound',
+            'options' => include('user' => email_address, 'password' => access_token),
+          ),
+          'auth'     => include('provider' => provider, 'refresh_token' => refresh_token),
+        )
+      end
+
+      it 'sends from a shared mailbox' do
+        channel = described_class.link_account(request_token, authorization_payload.merge(notification: true, shared_mailbox: 'shared@example.com'))
+
+        expect(channel.options.dig(:outbound, :options)).to include('user' => email_address, 'shared_mailbox' => 'shared@example.com')
+      end
+    end
+
     context 'when OAuth state is invalid' do
       it 'raises an error' do
         expect do
@@ -175,8 +219,10 @@ RSpec.describe ExternalCredential::MicrosoftGraph do
     end
 
     context 'when API errors' do
+      let(:response_body) { response_payload&.to_json }
+
       before do
-        stub_request(:post, token_url).to_return(status: response_status, body: response_payload&.to_json, headers: {})
+        stub_request(:post, token_url).to_return(status: response_status, body: response_body, headers: {})
 
         create(:external_credential, name: provider, credentials: { client_id: client_id, client_secret: client_secret })
       end
@@ -185,7 +231,7 @@ RSpec.describe ExternalCredential::MicrosoftGraph do
         it 'raises an exception' do
           expect do
             described_class.link_account(request_token, authorization_payload)
-          end.to raise_error(RuntimeError, exception_message)
+          end.to raise_error(Exceptions::UnprocessableContent, exception_message)
         end
       end
 
@@ -197,7 +243,7 @@ RSpec.describe ExternalCredential::MicrosoftGraph do
             error_description: 'The OAuth client was not found.'
           }
         end
-        let(:exception_message) { 'Request failed! ERROR: invalid_client (The OAuth client was not found.)' }
+        let(:exception_message) { 'Request failed! ERROR: invalid_client ([withheld])' }
 
         include_examples 'failed attempt'
       end
@@ -206,6 +252,14 @@ RSpec.describe ExternalCredential::MicrosoftGraph do
         let(:response_status)   { 500 }
         let(:response_payload)  { nil }
         let(:exception_message) { 'Request failed! (code: 500)' }
+
+        include_examples 'failed attempt'
+      end
+
+      context 'when 502 with the error page of a gateway' do
+        let(:response_status)   { 502 }
+        let(:response_body)     { '<html>Bad Gateway</html>' }
+        let(:exception_message) { 'Request failed! (code: 502)' }
 
         include_examples 'failed attempt'
       end
@@ -319,7 +373,7 @@ RSpec.describe ExternalCredential::MicrosoftGraph do
             error_description: 'The OAuth client was not found.'
           }
         end
-        let(:exception_message) { %r{The OAuth client was not found} }
+        let(:exception_message) { %r{ERROR: invalid_client} }
 
         include_examples 'failed attempt'
       end
@@ -346,6 +400,16 @@ RSpec.describe ExternalCredential::MicrosoftGraph do
       expect(request[:authorize_url]).to eq("#{authorize_url}&state=#{state}")
       expect(request[:request_token]).to eq(state)
       expect(request).not_to have_key(:code_verifier)
+    end
+
+    context 'when signing in for notification delivery' do
+      it 'asks for the scopes of sending only' do
+        microsoft_graph = create(:external_credential, name: provider, credentials: { client_id: client_id, client_secret: client_secret })
+        request         = described_class.request_account_to_link(microsoft_graph.credentials.merge(notification: true))
+
+        expect(Rack::Utils.parse_query(URI(request[:authorize_url]).query)['scope'])
+          .to eq('offline_access openid profile mail.send mail.send.shared')
+      end
     end
 
     context 'when running as an online service with a multi_tenant_app credential (PKCE)' do
@@ -434,6 +498,13 @@ RSpec.describe ExternalCredential::MicrosoftGraph do
   end
 
   describe '.user_info' do
+    it 'extracts user information from an unpadded base64url encoded id_token' do
+      payload = Base64.urlsafe_encode64(JSON.generate({ email: 'j.mueller@example.com', name: 'Jürgen Müller?' }), padding: false)
+
+      info = described_class.user_info("header.#{payload}.signature")
+      expect(info).to include(email: 'j.mueller@example.com', name: 'Jürgen Müller?')
+    end
+
     it 'extracts user information from id_token' do
       info = described_class.user_info(id_token)
       expect(info[:email]).to eq(email_address)
@@ -474,6 +545,68 @@ RSpec.describe ExternalCredential::MicrosoftGraph do
           expect(channel.reload.options[:auth][:client_secret]).to eq('dummy-new')
         end
       end
+    end
+
+    context 'with a notification channel' do
+      let(:channel_provider) { provider }
+      let(:channel_secret)   { 'dummy' }
+      let(:notification_channel) do
+        create(:email_notification_channel, options: {
+                 outbound: { adapter: 'smtp', options: {} },
+                 auth:     { provider: channel_provider, client_secret: channel_secret },
+               })
+      end
+
+      before do
+        notification_channel
+        external_credential.update!(credentials: { client_id: 'id1337', client_secret: 'dummy-new' })
+      end
+
+      it 'updates the client secret of the channel' do
+        expect(notification_channel.reload.options[:auth][:client_secret]).to eq('dummy-new')
+      end
+
+      context 'when secret is different' do
+        let(:channel_secret) { 'dummy-other' }
+
+        it 'does not update the channel' do
+          expect(notification_channel.reload.options[:auth][:client_secret]).to eq('dummy-other')
+        end
+      end
+
+      context 'when the channel was signed in at another provider' do
+        let(:channel_provider) { 'microsoft365' }
+
+        it 'does not update the channel' do
+          expect(notification_channel.reload.options[:auth][:client_secret]).to eq(channel_secret)
+        end
+      end
+    end
+  end
+
+  describe 'token requests' do
+    let(:credentials) { { client_id: '123', client_secret: '345', client_tenant: 'tenant' } }
+    let(:answer)      { { 'access_token' => 'access-1', 'token_type' => 'Bearer', 'expires_in' => 3599, 'ext_expires_in' => 3599, 'scope' => 'scope-1', 'refresh_token' => 'refresh-1', 'id_token' => 'id-1' } }
+
+    def form(request)
+      Rack::Utils.parse_query(request.body)
+    end
+
+    before do
+      freeze_time
+      stub_request(:post, token_url_with_tenant).to_return(status: 200, body: answer.to_json)
+    end
+
+    it 'exchanges the code at the tenant with its own callback, and gives every member of the answer with the time', :aggregate_failures do
+      expect(described_class.authorize_tokens(credentials, '567')).to eq(answer.symbolize_keys.merge(created_at: Time.zone.now))
+      expect(a_request(:post, token_url_with_tenant).with { |request| form(request) == { 'client_secret' => '345', 'code' => '567', 'grant_type' => 'authorization_code', 'client_id' => '123', 'redirect_uri' => 'http://zammad.example.com/api/v1/external_credentials/microsoft_graph/callback' } }).to have_been_made
+    end
+
+    it 'refreshes at the tenant and stores every member of the answer with the time', :aggregate_failures do
+      token = credentials.merge(provider: 'microsoft_graph', type: 'XOAUTH2', access_token: 'access-0', refresh_token: 'refresh-0', created_at: 51.minutes.ago)
+
+      expect(described_class.refresh_token(token)).to eq(token.merge(answer.symbolize_keys).merge(created_at: Time.zone.now))
+      expect(a_request(:post, token_url_with_tenant).with { |request| form(request) == { 'client_id' => '123', 'client_secret' => '345', 'refresh_token' => 'refresh-0', 'grant_type' => 'refresh_token' } }).to have_been_made
     end
   end
 end

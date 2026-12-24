@@ -1,0 +1,170 @@
+{
+  "attributes": [
+    {
+      "__typename": "ObjectManagerFrontendAttribute",
+      "name": "name",
+      "display": "Name",
+      "dataType": "input",
+      "isInternal": true,
+      "dataOption": {
+        "type": "text",
+        "maxlength": 150,
+        "null": false,
+        "item_class": "formGroup--halfSize"
+      },
+      "screens": {}
+    },
+    {
+      "__typename": "ObjectManagerFrontendAttribute",
+      "name": "sharing_mode",
+      "display": "Ticket sharing",
+      "dataType": "select",
+      "isInternal": true,
+      "dataOption": {
+        "default": "none",
+        "options": {
+          "none": "None",
+          "per_role": "Per role",
+          "per_member": "Per member",
+          "everyone": "Everyone"
+        },
+        "historical_options": {
+          "none": "None",
+          "per_role": "Per role",
+          "per_member": "Per member",
+          "everyone": "Everyone"
+        },
+        "nulloption": false,
+        "null": false,
+        "note": "Which users of the organization can see and update the tickets of its other members.",
+        "item_class": "formGroup--halfSize",
+        "translate": true,
+        "permission": ["admin.organization"]
+      },
+      "screens": {}
+    },
+    {
+      "__typename": "ObjectManagerFrontendAttribute",
+      "name": "domain_assignment",
+      "display": "Domain based assignment",
+      "dataType": "boolean",
+      "isInternal": true,
+      "dataOption": {
+        "null": true,
+        "default": false,
+        "note": "Assign users based on user domain.",
+        "item_class": "formGroup--halfSize",
+        "options": {
+          "true": "yes",
+          "false": "no"
+        },
+        "translate": true,
+        "permission": ["admin.organization"]
+      },
+      "screens": {}
+    },
+    {
+      "__typename": "ObjectManagerFrontendAttribute",
+      "name": "domain",
+      "display": "Domain",
+      "dataType": "input",
+      "isInternal": true,
+      "dataOption": {
+        "type": "text",
+        "maxlength": 150,
+        "null": true,
+        "item_class": "formGroup--halfSize"
+      },
+      "screens": {}
+    },
+    {
+      "__typename": "ObjectManagerFrontendAttribute",
+      "name": "note",
+      "display": "Note",
+      "dataType": "richtext",
+      "isInternal": true,
+      "dataOption": {
+        "type": "text",
+        "maxlength": 5000,
+        "null": true,
+        "note": "Notes are visible to agents only, never to customers.",
+        "no_images": true
+      },
+      "screens": {}
+    },
+    {
+      "__typename": "ObjectManagerFrontendAttribute",
+      "name": "active",
+      "display": "Active",
+      "dataType": "active",
+      "isInternal": true,
+      "dataOption": {
+        "null": true,
+        "default": true,
+        "permission": ["admin.organization"]
+      },
+      "screens": {}
+    },
+    {
+      "__typename": "ObjectManagerFrontendAttribute",
+      "name": "test",
+      "display": "test",
+      "dataType": "input",
+      "isInternal": false,
+      "dataOption": {
+        "default": "",
+        "type": "text",
+        "maxlength": 120,
+        "linktemplate": "",
+        "null": true,
+        "options": {},
+        "relation": ""
+      },
+      "screens": {}
+    },
+    {
+      "__typename": "ObjectManagerFrontendAttribute",
+      "name": "textarea",
+      "display": "textarea",
+      "dataType": "textarea",
+      "isInternal": false,
+      "dataOption": {
+        "default": "",
+        "maxlength": 500,
+        "rows": 4,
+        "null": true,
+        "options": {},
+        "relation": ""
+      },
+      "screens": {}
+    }
+  ],
+  "screens": [
+    {
+      "name": "view",
+      "attributes": [
+        "name",
+        "sharing_mode",
+        "domain_assignment",
+        "domain",
+        "note",
+        "active",
+        "test",
+        "textarea"
+      ]
+    },
+    {
+      "name": "edit",
+      "attributes": [
+        "name",
+        "sharing_mode",
+        "domain_assignment",
+        "domain",
+        "note",
+        "active",
+        "test",
+        "textarea"
+      ]
+    }
+  ]
+}

@@ -1,6 +1,8 @@
 # Copyright (C) 2012-2026 Zammad Foundation, https://zammad-foundation.org/
 
 class SettingsController < ApplicationController
+  include Setting::SensitiveAttributes
+
   prepend_before_action :authenticate_and_authorize!
 
   # GET /settings
@@ -23,11 +25,19 @@ class SettingsController < ApplicationController
 
   # PUT /settings/1
   def update
-    model_update_render(Setting, keep_certain_attributes)
+    permitted_params = params.permit(:id, state_current: {})
+    raise ActionController::ParameterMissing, :state_current if !permitted_params[:state_current]&.key?(:value)
+
+    permitted_params[:state_current] = permitted_params[:state_current].slice(:value)
+
+    model_update_render(Setting, permitted_params)
   end
 
   # PUT /settings/image/:id
   def update_image
+    setting = Setting.lookup(id: params[:id])
+    raise Exceptions::UnprocessableContent, __('Only the product logo can be updated with an image.') if setting.name != 'product_logo'
+
     logo_content = %i[logo logo_resize].each_with_object({}) do |key, memo|
       data = params[key]
 
@@ -41,14 +51,19 @@ class SettingsController < ApplicationController
     logo_timestamp = Service::SystemAssets::ProductLogo.store(logo_content[:logo], logo_content[:logo_resize])
 
     if !logo_timestamp
+      message = if logo_content.empty?
+                  __('The uploaded image could not be processed. Need data:image in logo or logo_resize param.')
+                else
+                  __('The uploaded file is not a supported image or its dimensions are too large.')
+                end
+
       render json: {
         result:  'invalid',
-        message: __('The uploaded image could not be processed. Need data:image in logo or logo_resize param.'),
+        message: message,
       }
       return
     end
 
-    setting = Setting.lookup(name: 'product_logo')
     setting.state = logo_timestamp
     setting.save!
 
@@ -65,7 +80,7 @@ class SettingsController < ApplicationController
 
   # POST /settings/reset/1
   def reset
-    setting = Setting.find(params[:id])
+    setting = Setting.find(params.expect(:id))
     Setting.reset(setting.name)
 
     setting.reload
@@ -85,45 +100,9 @@ class SettingsController < ApplicationController
 
   private
 
-  def keep_certain_attributes
-    setting = Setting.find(params[:id])
-    %i[name area state_initial frontend options].each do |key|
-      params.delete(key)
-    end
-    if params[:preferences].present?
-      %i[online_service_disable permission render].each do |key|
-        params[:preferences].delete(key)
-      end
-      params[:preferences].merge!(setting.preferences)
-    end
-    params
-  end
-
   def model_item_render_attributes(object, attrs)
     return attrs if !object.vector_index_rebuild_started
 
     attrs.merge('vector_index_rebuild_started' => true)
-  end
-
-  # Setting hash value keys matching those partterns are sanitized.
-  # Checks inclusion of the substring in the key.
-  SENSITIVE_STATE_KEYS = %w[_key token secret bind_pw].freeze
-
-  # Settings with matching names are sanitized as a whole
-  # This is applied to non-boolean settings only!
-  # Used for single-value settings that can't be sanitized based on value hash keys.
-  # Checks inclusion of the substring in the name
-  SENSITIVE_NAMES      = %w[_password _secret _key].freeze
-
-  def sensitive_attributes(object_payload, object)
-    return if object.options[:form].try(:one?) && object.options[:form].one? { |elem| elem[:tag] == 'boolean' }
-
-    if SENSITIVE_NAMES.any? { |elem| object.name.include?(elem) }
-      return ['state_current.value']
-    end
-
-    (object_payload.dig('state_current', 'value').try(:keys) || [])
-      .select { |elem| elem.end_with?(*SENSITIVE_STATE_KEYS) }
-      .map    { |elem| "state_current.value.#{elem}" }
   end
 end

@@ -4,7 +4,7 @@ import { getByRole, waitFor } from '@testing-library/vue'
 import { toRef } from 'vue'
 import { type RouteRecordRaw } from 'vue-router'
 
-import { getAllByIconName, getByIconName } from '#tests/support/components/iconQueries.ts'
+import { getByIconName } from '#tests/support/components/iconQueries.ts'
 import { renderComponent } from '#tests/support/components/index.ts'
 import { getTestRouter } from '#tests/support/components/renderComponent.ts'
 import { mockApplicationConfig } from '#tests/support/mock-applicationConfig.ts'
@@ -190,7 +190,10 @@ describe('UserTaskbarTabs.vue', () => {
 
     const tab = wrapper.getByRole('treeitem')
 
-    expect(getAllByIconName(tab, 'x-lg')[1]).toHaveClass('text-red-500')
+    const icon = getByIconName(tab, 'no-ticket-access')
+
+    // eslint-disable-next-line no-restricted-syntax -- the active tab differs from the inactive one only in the icon colour
+    expect(icon).not.toHaveClass('text-white!')
     expect(tab).toHaveTextContent('Access denied')
 
     const link = getByRole(tab, 'link')
@@ -200,6 +203,11 @@ describe('UserTaskbarTabs.vue', () => {
     expect(link).toHaveAccessibleName('You have insufficient rights to view this object.')
 
     expect(getByRole(tab, 'button', { name: 'Close this tab' })).toBeInTheDocument()
+
+    toRef(useUserCurrentTaskbarTabsStore(), 'activeTaskbarTabEntityKey').value = 'Ticket-999'
+
+    // eslint-disable-next-line no-restricted-syntax -- the active tab differs from the inactive one only in the icon colour
+    await waitFor(() => expect(icon).toHaveClass('text-white!'))
   })
 
   it('renders not found tab', async () => {
@@ -222,7 +230,10 @@ describe('UserTaskbarTabs.vue', () => {
 
     const tab = wrapper.getByRole('treeitem')
 
-    expect(getAllByIconName(tab, 'x-lg')[1]).toHaveClass('text-red-500')
+    const icon = getByIconName(tab, 'emoji-dizzy')
+
+    // eslint-disable-next-line no-restricted-syntax -- the active tab differs from the inactive one only in the icon colour
+    expect(icon).not.toHaveClass('text-white!')
     expect(tab).toHaveTextContent('Not found')
 
     const link = getByRole(tab, 'link')
@@ -231,6 +242,11 @@ describe('UserTaskbarTabs.vue', () => {
     expect(link).toHaveAccessibleName('This object could not be found.')
 
     expect(getByRole(tab, 'button', { name: 'Close this tab' })).toBeInTheDocument()
+
+    toRef(useUserCurrentTaskbarTabsStore(), 'activeTaskbarTabEntityKey').value = 'Ticket-999'
+
+    // eslint-disable-next-line no-restricted-syntax -- the active tab differs from the inactive one only in the icon colour
+    await waitFor(() => expect(icon).toHaveClass('text-white!'))
   })
 
   it('renders popover button in collapsed mode', async () => {
@@ -413,6 +429,10 @@ describe('UserTaskbarTabs.vue', () => {
     expect(tabs[0]).toHaveTextContent('First ticket')
     expect(tabs[1]).toHaveTextContent('Second ticket')
 
+    // Neither tab has anything to lose, so closing needs no question and the buttons stay red.
+    expect(getByRole(tabs[0], 'button', { name: 'Close this tab' })).toHaveClass('bg-red-400')
+    expect(getByRole(tabs[1], 'button', { name: 'Close this tab' })).toHaveClass('bg-red-400')
+
     // Reorder tabs.
     await getUserCurrentTaskbarItemListUpdatesSubscriptionHandler().trigger({
       userCurrentTaskbarItemListUpdates: {
@@ -566,7 +586,13 @@ describe('UserTaskbarTabs.vue', () => {
 
     const tab = wrapper.getByRole('treeitem')
 
-    await wrapper.events.click(getByRole(tab, 'button', { name: 'Close this tab' }))
+    const closeButton = getByRole(tab, 'button', { name: 'Close this tab' })
+
+    // A dirty tab asks before it closes, so its button is not red.
+    expect(closeButton).toHaveClass('bg-green-200')
+    expect(closeButton).not.toHaveClass('bg-red-400')
+
+    await wrapper.events.click(closeButton)
 
     const calls = await waitForUserCurrentTaskbarItemDeleteMutationCalls()
 
@@ -664,5 +690,147 @@ describe('UserTaskbarTabs.vue', () => {
     })
 
     expect(wrapper, 'correctly redirects to the previous route').toHaveCurrentUrl('/tickets/42')
+  })
+  describe('keyboard shortcuts', () => {
+    const ticketCreateTab = {
+      __typename: 'UserTaskbarItem' as const,
+      id: convertToGraphQLId('Taskbar', 1),
+      key: 'TicketCreateScreen-999',
+      callback: EnumTaskbarEntity.TicketCreate,
+      entityAccess: EnumTaskbarEntityAccess.Granted,
+      entity: {
+        __typename: 'UserTaskbarItemEntityTicketCreate' as const,
+        uid: '999',
+        title: 'First ticket',
+        createArticleTypeKey: 'phone-in',
+      },
+      prio: 1,
+      formId: 'foo',
+      changed: false,
+      dirty: false,
+      notify: false,
+      updatedAt: '2024-07-24T15:42:28.212Z',
+    }
+
+    const ticketTab = (internalId: number, prio: number, dirty = false) => ({
+      __typename: 'UserTaskbarItem' as const,
+      id: convertToGraphQLId('Taskbar', internalId),
+      key: `Ticket-${internalId}`,
+      callback: EnumTaskbarEntity.TicketZoom,
+      entityAccess: EnumTaskbarEntityAccess.Granted,
+      entity: {
+        __typename: 'Ticket' as const,
+        id: convertToGraphQLId('Ticket', internalId),
+        internalId,
+        number: `530${internalId}`,
+        title: `Ticket ${internalId}`,
+        stateColorCode: EnumTicketStateColorCode.Open,
+        state: { __typename: 'TicketState' as const, name: 'open' },
+      },
+      prio,
+      formId: `form-${internalId}`,
+      changed: false,
+      dirty,
+      notify: false,
+      updatedAt: '2024-07-24T15:42:28.212Z',
+    })
+
+    const renderTabs = async (activeTabEntityKey?: string) => {
+      mockUserCurrentTaskbarItemListQuery({
+        userCurrentTaskbarItemList: [ticketCreateTab, ticketTab(42, 2), ticketTab(43, 3, true)],
+      })
+
+      const wrapper = await renderUserTaskbarTabs()
+
+      toRef(useUserCurrentTaskbarTabsStore(), 'activeTaskbarTabEntityKey').value =
+        activeTabEntityKey
+
+      return wrapper
+    }
+
+    it('activates the next tab with shift+right, wrapping around after the last one', async () => {
+      const wrapper = await renderTabs('Ticket-42')
+
+      await wrapper.events.keyboard('{Shift>}{ArrowRight}{/Shift}')
+      await waitFor(() => expect(wrapper).toHaveCurrentUrl('/tickets/43'))
+
+      toRef(useUserCurrentTaskbarTabsStore(), 'activeTaskbarTabEntityKey').value = 'Ticket-43'
+
+      await wrapper.events.keyboard('{Shift>}{ArrowRight}{/Shift}')
+      await waitFor(() => expect(wrapper).toHaveCurrentUrl('/tickets/create/999'))
+    })
+
+    it('activates the previous tab with shift+left, wrapping around before the first one', async () => {
+      const wrapper = await renderTabs('TicketCreateScreen-999')
+
+      await wrapper.events.keyboard('{Shift>}{ArrowLeft}{/Shift}')
+
+      await waitFor(() => expect(wrapper).toHaveCurrentUrl('/tickets/43'))
+    })
+
+    it.each<[string, `/${string}`]>([
+      ['{ArrowRight}', '/tickets/create/999'],
+      ['{ArrowLeft}', '/tickets/43'],
+    ])(
+      'starts at the outermost tab without an active one (shift+%s)',
+      async (arrow, expectedUrl) => {
+        const wrapper = await renderTabs()
+
+        await wrapper.events.keyboard(`{Shift>}${arrow}{/Shift}`)
+
+        await waitFor(() => expect(wrapper).toHaveCurrentUrl(expectedUrl))
+      },
+    )
+
+    it('does not switch tabs while text is selected', async () => {
+      const wrapper = await renderTabs('Ticket-42')
+      const router = getTestRouter()
+      const currentPath = router.currentRoute.value.fullPath
+
+      const range = document.createRange()
+      range.selectNodeContents(wrapper.getByText('Ticket 42'))
+      window.getSelection()?.addRange(range)
+
+      await wrapper.events.keyboard('{Shift>}{ArrowRight}{/Shift}')
+
+      expect(router.currentRoute.value.fullPath).toBe(currentPath)
+
+      window.getSelection()?.removeAllRanges()
+    })
+
+    it('closes the active tab with shift+w', async () => {
+      const wrapper = await renderTabs('Ticket-42')
+
+      await wrapper.events.keyboard('{Shift>}W{/Shift}')
+
+      const calls = await waitForUserCurrentTaskbarItemDeleteMutationCalls()
+
+      expect(calls.at(-1)?.variables).toEqual({ id: convertToGraphQLId('Taskbar', 42) })
+      expect(wrapper.queryByText('Ticket 42')).not.toBeInTheDocument()
+    })
+
+    it('asks before closing an active tab with unsaved changes', async () => {
+      waitForVariantConfirmationMock.mockClear()
+
+      const wrapper = await renderTabs('Ticket-43')
+
+      await wrapper.events.keyboard('{Shift>}W{/Shift}')
+
+      await waitForUserCurrentTaskbarItemDeleteMutationCalls()
+
+      expect(waitForVariantConfirmationMock).toHaveBeenCalledWith(
+        'unsaved',
+        undefined,
+        'ticket-unsaved-Ticket-43',
+      )
+    })
+
+    it('does nothing without an active tab', async () => {
+      const wrapper = await renderTabs()
+
+      await wrapper.events.keyboard('{Shift>}W{/Shift}')
+
+      expect(wrapper.getAllByRole('treeitem')).toHaveLength(3)
+    })
   })
 })

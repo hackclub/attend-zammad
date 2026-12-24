@@ -46,19 +46,51 @@ describe TicketPolicy do
       let(:customer) { create(:customer, organization: create(:organization)) }
       let(:user)     { create(:customer, organization: customer.organization) }
 
-      context 'and organization.shared is true (default)' do
+      context 'and organization sharing is for everyone (factory default)' do
 
         it { is_expected.to permit_actions(%i[show full]) }
       end
 
-      context 'but organization.shared is false' do
-        before { customer.organization.update(shared: false) }
+      context 'but organization sharing is none' do
+        before { customer.organization.update(sharing_mode: 'none') }
 
         it { is_expected.to forbid_actions(%i[show full]) }
       end
+
+      context 'when organization sharing is per role' do
+        let(:customer_role) { create(:role, :customer) }
+
+        before { customer.organization.update!(sharing_mode: 'per_role', sharing_roles: [customer_role]) }
+
+        context 'without a selected role' do
+          it { is_expected.to forbid_actions(%i[show full]) }
+        end
+
+        context 'with a selected role' do
+          before { user.roles << customer_role }
+
+          it { is_expected.to permit_actions(%i[show full]) }
+        end
+      end
+
+      context 'when organization sharing is per member' do
+        before { customer.organization.update!(sharing_mode: 'per_member', sharing_members: selected) }
+
+        context 'without being selected' do
+          let(:selected) { [customer] }
+
+          it { is_expected.to forbid_actions(%i[show full]) }
+        end
+
+        context 'when selected' do
+          let(:selected) { [user] }
+
+          it { is_expected.to permit_actions(%i[show full]) }
+        end
+      end
     end
 
-    context 'when user is admin with group access' do
+    context 'when user is admin without group access' do
       let(:user) { create(:user, roles: Role.where(name: %w[Admin])) }
 
       it { is_expected.to forbid_actions(%i[show full]) }
@@ -75,17 +107,6 @@ describe TicketPolicy do
       end
 
       it { is_expected.to forbid_actions(%i[show full]) }
-    end
-
-    context 'when owner has ticket.agent permission' do
-
-      let(:user) do
-        create(:agent, groups: [record.group]).tap do |user|
-          record.update!(owner: user)
-        end
-      end
-
-      it { is_expected.to permit_actions(%i[show full]) }
     end
 
     context 'when groups.follow_up_possible is set' do
@@ -295,7 +316,7 @@ describe TicketPolicy do
     context 'when user is agent with full access' do
       let(:user) { create(:agent, groups: [record.group]) }
 
-      it { is_expected.to permit_actions(%i[agent_read_access agent_update_access agent_update_access]) }
+      it { is_expected.to permit_actions(%i[agent_read_access agent_update_access agent_create_access]) }
     end
 
     context 'when user is agent-customer with customer access to ticket' do

@@ -2,11 +2,49 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Desktop > Ticket > Edit', app: :desktop_view, authenticated_as: :agent, type: :system do
+RSpec.describe 'Desktop > Ticket > Edit', app: :desktop_view, authenticated_as: :agent, type: :playwright do
   let(:agent)   { create(:agent, password: 'test', groups: [group]) }
   let(:group)   { create(:group) }
   let(:article) { create(:ticket_article, :inbound_email, ticket: ticket) }
   let(:ticket)  { create(:ticket, group:, title: 'Test initial') }
+
+  def update_ticket
+    page.get_by_role('button', name: 'Update', exact: true).click
+  end
+
+  context 'when setting a pending reminder' do
+    let(:pending_time) { 1.day.from_now.change(hour: 14, min: 37).beginning_of_minute }
+
+    before do
+      article
+
+      open_desktop_ticket(ticket)
+    end
+
+    def expect_pending_time_saved
+      expect(date_input('Pending till')).to have_value(pending_time.strftime('%m/%d/%Y %I:%M %P'))
+
+      update_ticket
+      wait_for_mutation('ticketUpdate')
+
+      expect(notification('Ticket updated successfully')).to be_visible
+      expect(ticket.reload).to have_attributes(state: have_attributes(name: 'pending reminder'), pending_time: pending_time)
+    end
+
+    it 'saves a picked pending time' do
+      select_option('State', 'pending reminder')
+      pick_date_time('Pending till', pending_time)
+
+      expect_pending_time_saved
+    end
+
+    it 'saves a typed pending time' do
+      select_option('State', 'pending reminder')
+      type_date_time('Pending till', pending_time)
+
+      expect_pending_time_saved
+    end
+  end
 
   context 'when editing a ticket', db_strategy: :reset do
     let(:select_field) { create(:object_manager_attribute_select, :shown_screen, name: 'select_field', display: 'Select field', additional_data_options: { options: { '1' => 'Option 1', '2' => 'Option 2', '3' => 'Option 3' } }) }
@@ -46,8 +84,7 @@ RSpec.describe 'Desktop > Ticket > Edit', app: :desktop_view, authenticated_as: 
       show_field_in_edit
       article
 
-      visit "/ticket/#{ticket.id}"
-      wait_for_form_to_settle("form-ticket-edit-#{ticket.id}")
+      open_desktop_ticket(ticket)
     end
 
     it 'works correctly' do
@@ -55,108 +92,104 @@ RSpec.describe 'Desktop > Ticket > Edit', app: :desktop_view, authenticated_as: 
       #
       # Ticket attributes
       #
-      within_form(form_updater_gql_number: 1) do
-        find_input('Text field').type('text content')
+      fill_field('Text field', 'text content')
 
-        click_on 'Update'
+      update_ticket
 
-        # Check that select field is mandatory.
-        expect(page).to have_text('This field is required.')
+      # Check that select field is mandatory.
+      expect(field('Select field')).to contain_text('This field is required.')
 
-        find_select('Select field').select_option('Option 2')
-      end
+      select_option('Select field', 'Option 2')
 
-      click_on 'Update'
+      update_ticket
+      wait_for_mutation('ticketUpdate')
 
-      wait_for_gql('shared/entities/ticket/graphql/mutations/update.graphql', number: 1)
-
-      expect(page).to have_text('Ticket updated successfully')
+      expect(notification('Ticket updated successfully')).to be_visible
       expect(ticket.reload).to have_attributes(select_field: '2', text_field: 'text content')
 
       #
       # Tag
       #
-      click_on 'Add tag'
-      find_autocomplete('Add tag').open.input_element.fill_in(with: 'test_tag').send_keys(:tab)
-      wait_for_gql('shared/entities/tags/graphql/mutations/assignment/add.graphql', number: 1)
-      expect(page).to have_text('Ticket tag added successfully')
+      content_sidebar.get_by_role('button', name: 'Add tag', exact: true).click
+      search_for_option('Add tag', 'test_tag') { page.keyboard.press('Tab') }
+      wait_for_mutation('tagAssignmentAdd')
+      expect(notification('Tag added successfully')).to be_visible
       expect(ticket.tag_list).to include('test_tag')
 
       #
       # Title
       #
-      within '[data-test-id="ticket-detail-top-bar-full-details"]' do
-        find('[aria-label="Edit ticket title"]').click
-      end
-      # CommonInlineEdit focuses its input asynchronously (nextTick + queued
+      content_header.get_by_role('button', name: 'Edit ticket title').click
+      # CommonInlineEdit focuses its field asynchronously (nextTick + queued
       #   task), and page-level keystrokes go to whatever is focused - typing
       #   after the save button renders but before the focus lands loses the
       #   leading keys (produced titles like 'Test initialed' in CI).
-      expect(page).to have_css('[data-test-id="ticket-detail-top-bar-full-details"] input:focus')
-      send_keys ' changed', :enter
-      wait_for_gql('shared/entities/ticket/graphql/mutations/titleUpdate.graphql', number: 1)
-      expect(page).to have_text('Ticket updated successfully')
+      expect(content_header.get_by_role('textbox', name: 'Edit ticket title')).to be_focused
+      page.keyboard.type(' changed')
+      page.keyboard.press('Enter')
+      wait_for_mutation('ticketTitleUpdate')
+      expect(notification('Ticket updated successfully')).to be_visible
 
-      within 'main' do
-        expect(page).to have_text('Test initial changed')
-      end
-
-      within '#user-taskbar-tabs' do
-        expect(page).to have_text('Test initial changed')
-      end
+      expect(content_header.get_by_role('heading', name: 'Test initial changed', exact: true)).to be_visible
+      expect(taskbar_tab('Test initial changed')).to be_visible
 
       #
       # State
       #
-      find_select('State').select_option('closed')
+      select_option('State', 'closed')
 
-      click_on 'Update'
+      update_ticket
+      wait_for_mutation('ticketUpdate', number: 2)
 
-      wait_for_gql('shared/entities/ticket/graphql/mutations/update.graphql', number: 2)
-
-      expect(page).to have_text('Ticket updated successfully')
+      expect(notification('Ticket updated successfully')).to be_visible
       expect(ticket.reload.state.name).to eq('closed')
 
-      within '#user-taskbar-tabs' do
-        expect(page).to have_css("a[href=\"/desktop/tickets/#{ticket.id}\"] svg[aria-label=\"closed\"]")
-      end
+      ticket_tab_link = taskbar_tab('Test initial changed').get_by_role('link')
+      expect(ticket_tab_link).to have_attribute('href', "/desktop/tickets/#{ticket.id}")
+      expect(ticket_tab_link.get_by_label('closed', exact: true)).to be_visible
 
       #
       # Reorder taskbar
       #
-      click_on 'New ticket'
-      expect(page).to have_css('label', text: 'Text field')
-      expect(page).to have_no_css('label', text: 'Select field')
+      main_sidebar.get_by_role('link', name: 'New ticket').click
+      expect(field('Text field', within: main_content)).to be_visible
+      expect(field('Select field', within: main_content)).to have_count(0)
 
-      within '#user-taskbar-tabs' do
-        expect(page).to have_text("Test initial changed\nReceived call")
+      expect(taskbar_tabs).to have_text(['Test initial changed', 'Received call'])
 
-        o1 = find('li.draggable', text: 'Test initial changed')
-        o2 = find('li.draggable', text: 'Received call')
+      taskbar_tab('Test initial changed').drag_to(taskbar_tab('Received call'))
 
-        # Move the focus into the dragged tab before the drag: @formkit/drag-and-drop
-        #  turns off the item's `draggable` attribute when focus enters it during
-        #  a mouse press (handleNodeFocus), which would derail Capybara's HTML5
-        #  drag emulation right at its initial press. With the focus already on
-        #  the link, that press triggers no focus change and `draggable` stays on.
-        #  #send_keys moves the focus without any pointer interaction - the lone
-        #  shift key is pressed only because sending no key at all is not possible.
-        o1.find('a').send_keys(:shift)
+      wait_for_mutation('userCurrentTaskbarItemListPrio')
 
-        o1.drag_to(o2, html5: true)
+      expect(taskbar_tabs).to have_text(['Received call', 'Test initial changed'])
 
-        wait_for_gql('apps/desktop/entities/user/current/graphql/mutations/userCurrentTaskbarItemListPrio.graphql')
+      sign_out(agent)
 
-        expect(page).to have_text("Received call\nTest initial changed")
-      end
+      sign_in(username: agent.login, password: 'test')
 
-      logout
+      expect(taskbar_tabs).to have_text(['Received call', 'Test initial changed'])
+    end
+  end
 
-      login(username: agent.login, password: 'test')
+  context 'when editing a title that wraps' do
+    let(:ticket) { create(:ticket, group:, title: Array.new(7, 'A rather long ticket title').join(' ')) }
 
-      within '#user-taskbar-tabs' do
-        expect(page).to have_text("Received call\nTest initial changed")
-      end
+    before do
+      article
+
+      open_desktop_ticket(ticket)
+    end
+
+    it 'keeps the title wrapped, with the caret where it was clicked' do
+      content_header.get_by_role('heading', name: ticket.title).click(position: { x: 5, y: 5 })
+
+      field = content_header.get_by_role('textbox', name: 'Edit ticket title')
+      expect(field).to be_focused
+
+      line_height = field.evaluate('(field) => parseFloat(getComputedStyle(field).lineHeight)')
+
+      expect(field.evaluate('(field) => field.selectionStart')).to be < 'A rather'.length
+      expect(field.evaluate('(field) => field.getBoundingClientRect().height')).to be > line_height
     end
   end
 end

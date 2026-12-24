@@ -32,7 +32,7 @@ class App.Search extends App.Controller
     ]
     Organization: [
       { query: 'active:true', label: __('Active only') }
-      { query: 'shared:true', label: __('Shared organizations') }
+      { query: 'sharing_mode:(per_role OR per_member OR everyone)', label: __('Shared organizations'), permission: 'admin.organization' }
       { query: 'created_at:>now-1M', label: __('Created within last month') }
     ]
 
@@ -96,8 +96,12 @@ class App.Search extends App.Controller
 
     @navupdate(url: '#search', type: 'menu')
 
+    ownNavigation = params.query? and params.query is @navigatedQuery
+    @navigatedQuery = undefined
+
     if !_.isEmpty(params.query) # When opening detailed search from the global search
-      @$('.js-search').val(params.query).trigger('keyup')
+      # The route runs on the asynchronous hashchange, so keys typed in the meantime would be overwritten.
+      @$('.js-search').val(params.query).trigger('keyup') if !ownNavigation
     else if @query # When coming back to detailed search taskbar from another taskbar
       @reloadCurrentSearch()
 
@@ -162,6 +166,7 @@ class App.Search extends App.Controller
         parent:   @
         parentEl: elLocal
         appEl:    @appEl
+        dragEnabled: => @model is 'Ticket'
         batchSuccess: =>
           @search(0, true)
       )
@@ -179,7 +184,7 @@ class App.Search extends App.Controller
       return
 
     # on other keys, show result
-    @navigate "#search/#{encodeURIComponent(@searchInput.val())}"
+    @navigateToQuery()
     @savedOrderBy = {}
     @search(0)
 
@@ -347,6 +352,7 @@ class App.Search extends App.Controller
         ticket_ids: ticket_ids
         radio:      false
         checkbox:   checkbox
+        ticketPopover: true
         orderBy:        @getSavedOrderBy()?.orderBy
         orderDirection: @getSavedOrderBy()?.orderDirection
         bindRow:
@@ -503,7 +509,7 @@ class App.Search extends App.Controller
     App.TaskManager.touch(@taskKey)
 
   renderShortcuts: =>
-    shortcuts = @searchShortcuts[@model] || @searchShortcutsDefault
+    shortcuts = _.filter(@searchShortcuts[@model] || @searchShortcutsDefault, (shortcut) => !shortcut.permission || @permissionCheck(shortcut.permission))
     @$('.js-shortcutsDropdown .dropdown-menu').remove()
     @$('.js-shortcutsDropdown').append(App.view('search/shortcuts')(shortcuts: shortcuts))
 
@@ -514,8 +520,13 @@ class App.Search extends App.Controller
     @updateFilledClass()
     @resultPaginated = {}
     @savedOrderBy = {}
-    @navigate "#search/#{encodeURIComponent(@searchInput.val())}"
+    @navigateToQuery()
     @search(0)
+
+  navigateToQuery: =>
+    url = "#search/#{encodeURIComponent(@searchInput.val())}"
+    @navigatedQuery = @searchInput.val() if url isnt window.location.hash
+    @navigate url
 
   updateFilledClass: ->
     @searchInput.toggleClass 'is-empty', !@searchInput.val()

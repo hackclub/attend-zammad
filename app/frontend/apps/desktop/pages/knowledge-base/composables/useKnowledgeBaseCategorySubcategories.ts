@@ -1,14 +1,15 @@
 // Copyright (C) 2012-2026 Zammad Foundation, https://zammad-foundation.org/
 
+import { useFragment } from '@vue/apollo-composable'
 import { computed, type Ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import type { KnowledgeBaseCategoryPreInfoFragment } from '#shared/graphql/types.ts'
 import { redirectToError, ErrorRouteType } from '#shared/router/error.ts'
-import { getApolloClient } from '#shared/server/apollo/client.ts'
 import QueryHandler from '#shared/server/apollo/handler/QueryHandler.ts'
 import { ErrorStatusCodes, GraphQLErrorTypes } from '#shared/types/error.ts'
 
+import { useKnowledgeBaseCategoryCachedPolicy } from '#desktop/entities/knowledge-base/composables/useKnowledgeBaseCategoryCachedPolicy.ts'
 import { useKnowledgeBaseContentUpdates } from '#desktop/entities/knowledge-base/composables/useKnowledgeBaseContentUpdates.ts'
 import { KnowledgeBaseCategoryPreInfoFragmentDoc } from '#desktop/entities/knowledge-base/graphql/fragments/knowledgeBaseCategoryPreInfo.api.ts'
 import { useKnowledgeBaseCategorySubcategoriesQuery } from '#desktop/entities/knowledge-base/graphql/queries/knowledgeBaseCategorySubcategories.api.ts'
@@ -41,7 +42,7 @@ export const useKnowledgeBaseCategorySubcategories = (
   const store = useKnowledgeBaseStore()
 
   const knowledgeBaseCategorySubcategories = new QueryHandler(
-    useKnowledgeBaseCategorySubcategoriesQuery(queryVariables),
+    useKnowledgeBaseCategorySubcategoriesQuery({ variables: queryVariables }),
     {
       // Opening a category the user may not browse (stale link, revoked access,
       //   a permission change) is answered with a 403 — route to the not-found
@@ -83,19 +84,22 @@ export const useKnowledgeBaseCategorySubcategories = (
   //   subcategories on the page it was opened from, carrying its breadcrumb and
   //   next-level count. Reading it by id lets the header render instantly on
   //   navigation, before this category's own query resolves.
-  const cachedCategory = computed<KnowledgeBaseCategoryPreInfoFragment | null>(() => {
-    if (!categoryId?.value) return null
-
-    return getApolloClient().cache.readFragment<KnowledgeBaseCategoryPreInfoFragment>({
-      id: `KnowledgeBaseCategory:${categoryId.value}`,
-      fragment: KnowledgeBaseCategoryPreInfoFragmentDoc,
-      // The locale the fragment's fields were written under: a field is cached per argument it was
-      //   asked with, and a read without one looks for an entry nothing ever wrote - which makes
-      //   the whole fragment incomplete, so this would hand back null and the header would
-      //   skeleton instead of opening instantly.
-      variables: { locale: locale?.value },
-    })
+  const { current: categoryState } = useFragment<
+    KnowledgeBaseCategoryPreInfoFragment,
+    { locale?: string }
+  >({
+    fragment: KnowledgeBaseCategoryPreInfoFragmentDoc,
+    from: () => (categoryId?.value ? `KnowledgeBaseCategory:${categoryId.value}` : null),
+    // The locale the fragment's fields were written under: a field is cached per argument it was
+    //   asked with, and a read without one looks for an entry nothing ever wrote - which makes
+    //   the whole fragment incomplete, so the header would skeleton instead of opening instantly.
+    variables: () => ({ locale: locale?.value }),
   })
+
+  // `from: null` keeps the last state in vue-apollo 5, so `complete` alone is no gate.
+  const cachedCategory = computed(() =>
+    categoryId?.value && categoryState.value.complete ? categoryState.value.result : null,
+  )
 
   // Once loaded, use the authoritative breadcrumb from the response (reactive to
   //   content updates); while opening, use the cached one so the header appears
@@ -105,6 +109,12 @@ export const useKnowledgeBaseCategorySubcategories = (
       ? (cachedCategory.value?.breadcrumb ?? [])
       : (content.value?.category?.breadcrumb ?? []),
   )
+
+  // What the user may do in the opened category, cached with it from the page that listed it —
+  //   the grid asks every category it lists for the whole policy set. Only the grid skeleton reads
+  //   it, to reserve the add card's cell; the controls themselves wait for `policy` below, so none
+  //   of them flashes into view on a cached permission and out again.
+  const cachedPolicy = useKnowledgeBaseCategoryCachedPolicy(() => categoryId?.value)
 
   // Next-level count of the opened category (from the cache), to size the grid skeleton while it
   //   loads. The answer listing's own `totalCount` cannot size its skeleton either: it arrives
@@ -155,11 +165,8 @@ export const useKnowledgeBaseCategorySubcategories = (
   //   a breadcrumb ancestor, or a displayed child (whose subtree counts and
   //   visibility may shift). Ancestors are in the category's breadcrumb, so a
   //   change deep in a child's subtree still lists that child.
-  // Caught, because QueryHandler.refetch rejects on failure and nothing awaits these: a ping
-  //   arriving while offline would otherwise raise an unhandled rejection. The handler itself
-  //   reports the failure (its `errorCallback` above), so there is nothing to do here.
   const refetchDisplayed = (args: { categoryId?: string; locale?: string }) =>
-    knowledgeBaseCategorySubcategories.refetch(args).catch(() => {})
+    knowledgeBaseCategorySubcategories.refetch(args)
 
   // Handed over by useKnowledgeBaseContentUpdates rather than taken from the store directly, so a
   //   view that is kept alive off screen does not refetch until it is looked at again.
@@ -200,6 +207,7 @@ export const useKnowledgeBaseCategorySubcategories = (
     loading,
     directSubcategoryCount,
     directAnswerCount,
+    cachedPolicy,
     visiblePublicly,
     translationMissing,
     deletable,

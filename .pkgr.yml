@@ -14,11 +14,13 @@ targets:
       - jemalloc
       - imlib2
       - shared-mime-info
+      - libatomic # required for Node.js
       - redis
     build_dependencies:
       # EPEL packages can only be installed after enabling the EPEL repo (see before.sh).
       - epel-release
       - shared-mime-info
+      - libatomic # required for Node.js
   centos-10:
     dependencies:
       - curl
@@ -30,11 +32,13 @@ targets:
       - jemalloc
       - imlib2
       - shared-mime-info
+      - libatomic # required for Node.js
       - valkey
     build_dependencies:
       # EPEL packages can only be installed after enabling the EPEL repo (see before.sh).
       - epel-release
       - shared-mime-info
+      - libatomic # required for Node.js
   debian-12:
     dependencies:
       - curl
@@ -114,13 +118,18 @@ targets:
       - libImlib2-1
       - imlib2
       - shared-mime-info
-      - redis7
+      # SLES 15 SP7 replaced redis7 with valkey, whose valkey-compat-redis provides redis, and redis7 provides it too.
+      #   The version keeps the redis 6 package of older service packs out.
+      - redis >= 7
       # We need the fuser binary from the psmisc package to detect the running redis systemd service.
       # Because on SUSE systems, this service is arbitrarily named (e.g.) redis@foobar.service
       # So we cannot hardcode the service name as we do for other supported distros.
       - psmisc
       - procps
       - libopenssl1_1
+      # The build image is SLES 15 SP7, and the compiled openssl gem needs its OpenSSL.
+      #   Without this, zypper would install the package on older service packs, where it does not start.
+      - libopenssl3 >= 3.4
     build_dependencies:
       # Add packages required for build that are not in the official SLES repo.
       # Direct URLs must be used since we cannot add repos on packager.io

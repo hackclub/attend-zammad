@@ -1,8 +1,9 @@
 // Copyright (C) 2012-2026 Zammad Foundation, https://zammad-foundation.org/
 
 import type { Props as CommonLinkProps } from '#shared/components/CommonLink/CommonLink.vue'
-import type { ObjectAttribute } from '#shared/entities/object-attributes/types/store.ts'
-import type { EnumObjectManagerObjects, EnumOrderDirection } from '#shared/graphql/types.ts'
+import type { EntityAttribute } from '#shared/entities/core/attributes/types/store.ts'
+import type { EntityName } from '#shared/entities/useEntity.ts'
+import type { EnumOrderDirection } from '#shared/graphql/types.ts'
 
 import type { MenuItem } from '#desktop/components/CommonPopoverMenu/types.ts'
 
@@ -21,6 +22,7 @@ type TableHeaderPreference = {
   noResize?: boolean
   displayWidth?: number
   noSorting?: boolean
+  minimumWidth?: number
 }
 
 type TableColumnPreference = {
@@ -56,6 +58,8 @@ export interface TableAdvancedItem {
   }
 }
 
+export type TableRowClass = string | string[] | Record<string, boolean>
+
 interface BaseTableProps {
   actions?: MenuItem[]
   caption: string
@@ -90,8 +94,8 @@ export interface TableAttribute {
     }
     tooltip?: (item: TableAdvancedItem) => string | undefined
   }
-  dataType: ObjectAttribute['dataType']
-  dataOption?: ObjectAttribute['dataOption']
+  dataType: EntityAttribute['dataType']
+  dataOption?: EntityAttribute['dataOption']
 }
 
 export interface AdvancedTableProps extends BaseTableProps {
@@ -110,7 +114,7 @@ export interface AdvancedTableProps extends BaseTableProps {
    * reference (e.g. `customer_id`) and not by the displayed value.
    */
   disableRelationSorting?: boolean
-  object?: EnumObjectManagerObjects
+  entity?: EntityName
   /**
    * Used to set a default selected row
    * Is not used for checkbox
@@ -130,6 +134,17 @@ export interface AdvancedTableProps extends BaseTableProps {
 
   onClickRow?: (tableItem: TableAdvancedItem) => void
 
+  /**
+   * Highlights the row that has the focus, or an element in it, for lists browsed by keyboard like overviews and
+   * search results. Off elsewhere, as the focus of e.g. an action menu would highlight its row.
+   */
+  highlightCurrentRow?: boolean
+
+  /**
+   * Additional classes for a row, e.g. to highlight or dim it depending on the item
+   */
+  rowClass?: (tableItem: TableAdvancedItem) => TableRowClass
+
   reachedScrollTop?: boolean
 
   onLoadMore?: () => Awaitable<void>
@@ -144,6 +159,8 @@ export interface AdvancedTableProps extends BaseTableProps {
   orderDirection?: EnumOrderDirection
 
   isSorting?: boolean
+
+  dynamicRowHeight?: boolean
 }
 
 export interface ListTableProps<T> {

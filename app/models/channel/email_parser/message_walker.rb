@@ -9,14 +9,14 @@ class Channel::EmailParser::MessageWalker
   end
 
   def process_message_body
-    content = ''
+    content = +''
     content_type = nil
     sanitized_body_info = nil
 
     walk_message_parts(mail) do |part, style|
       (local_body, local_content_type, local_sanitized_body_info) = process_single_message_part(part, style:, raw_html:)
 
-      content += local_body if local_body.present?
+      content << local_body if local_body.present?
 
       if local_content_type == 'text/html' || content_type.blank?
         content_type = local_content_type
@@ -145,7 +145,7 @@ class Channel::EmailParser::MessageWalker
       message.body.raw_source
     end
 
-    body_text = body_text.utf8_encode(from: message.charset, fallback: :read_as_sanitized_binary)
+    body_text = TextEncoding.utf8_encode(body_text, from: message.charset, fallback: :read_as_sanitized_binary)
     body_text = Mail::Utilities.to_lf(body_text)
 
     # plaintext body requires no processing

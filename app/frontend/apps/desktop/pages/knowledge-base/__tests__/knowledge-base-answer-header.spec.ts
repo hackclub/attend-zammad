@@ -15,6 +15,13 @@ import { convertToGraphQLId, getIdFromGraphQLId } from '#shared/graphql/utils.ts
 import { mockKnowledgeBaseQuery } from '#desktop/entities/knowledge-base/graphql/queries/knowledgeBase.mocks.ts'
 import { mockKnowledgeBaseAnswerQuery } from '#desktop/entities/knowledge-base/graphql/queries/knowledgeBaseAnswer.mocks.ts'
 
+const copyToClipboardMock = vi.fn()
+
+vi.mock('#shared/composables/useCopyToClipboard.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#shared/composables/useCopyToClipboard.ts')>()),
+  useCopyToClipboard: () => ({ copyToClipboard: copyToClipboardMock }),
+}))
+
 const ANSWER_ID = convertToGraphQLId('KnowledgeBase::Answer', 5)
 const PREVIOUS_ANSWER_ID = convertToGraphQLId('KnowledgeBase::Answer', 4)
 const NEXT_ANSWER_ID = convertToGraphQLId('KnowledgeBase::Answer', 6)
@@ -154,6 +161,34 @@ describe('knowledge base answer header', () => {
     ).toBeInTheDocument()
   })
 
+  it('copies the answer title, then with the link via the period shortcut', async () => {
+    mockApplicationConfig({ fqdn: 'zammad.example.com', http_type: 'https' })
+
+    const view = await visitView(ANSWER_PATH)
+
+    await view.findAllByRole('heading', { name: 'Some Knowledge Base Answer' })
+
+    copyToClipboardMock.mockClear()
+
+    await view.events.keyboard('...')
+
+    const url = `https://zammad.example.com/desktop${ANSWER_PATH}`
+
+    expect(copyToClipboardMock).toHaveBeenCalledTimes(2)
+    expect(copyToClipboardMock).toHaveBeenNthCalledWith(1, 'Some Knowledge Base Answer')
+    expect(copyToClipboardMock).toHaveBeenNthCalledWith(2, [
+      {
+        data: {
+          'text/html': `<a href="${url}">Some Knowledge Base Answer</a>`,
+          'text/plain': `Some Knowledge Base Answer\n${url}`,
+        },
+        options: {
+          presentationStyle: 'unspecified',
+        },
+      },
+    ])
+  })
+
   it('shows the answer title, its publication state and its edit metadata', async () => {
     const view = await visitView(ANSWER_PATH)
 
@@ -285,7 +320,6 @@ describe('knowledge base answer header', () => {
             kbLocale: {
               __typename: 'KnowledgeBaseLocale' as const,
               id: convertToGraphQLId('KnowledgeBase::Locale', german ? 2 : 1),
-              systemLocale: { __typename: 'Locale' as const, locale: locale ?? 'en-us' },
             },
           },
           category: {
@@ -333,31 +367,61 @@ describe('knowledge base answer header', () => {
     })
   })
 
-  it('warns when the answer has no translation in the browsed locale', async () => {
-    mockAnswer({
-      translation: {
-        id: convertToGraphQLId('KnowledgeBase::Answer::Translation', 2),
-        kbLocale: {
-          __typename: 'KnowledgeBaseLocale' as const,
-          id: convertToGraphQLId('KnowledgeBase::Locale', 2),
-          systemLocale: { __typename: 'Locale', locale: 'de-de' },
+  describe('an answer without a translation in the browsed locale', () => {
+    // Per record, like the edit action: a missing translation is only a warning to somebody who
+    //   can add it, which is editor access to the answer's category - not the global permission.
+    const mockUntranslatedAnswer = (update: boolean) =>
+      mockAnswer({
+        translation: {
+          id: convertToGraphQLId('KnowledgeBase::Answer::Translation', 2),
+          kbLocale: {
+            __typename: 'KnowledgeBaseLocale' as const,
+            id: convertToGraphQLId('KnowledgeBase::Locale', 2),
+            systemLocale: { __typename: 'Locale', id: '2', locale: 'de-de' },
+          },
         },
-      },
+        policy: { __typename: 'PolicyDefault', update, destroy: update },
+      })
+
+    it('warns a user who may edit the answer', async () => {
+      mockPermissions(['knowledge_base.editor'])
+      mockUntranslatedAnswer(true)
+
+      const view = await visitView(ANSWER_PATH)
+
+      // One alert per header, so the warning survives the scroll swap.
+      await waitFor(() => {
+        expect(view.getAllByText('No translation available for this locale')).toHaveLength(2)
+      })
+      expect(view.queryAllByText('Not available in selected language')).toHaveLength(0)
     })
 
-    const view = await visitView(ANSWER_PATH)
+    it.each([
+      { user: 'a reader', permissions: ['knowledge_base.reader'] },
+      { user: 'a user without knowledge base permissions', permissions: ['ticket.agent'] },
+      // Granular permissions: editor by permission, reader of this answer's category.
+      { user: 'an editor of another category', permissions: ['knowledge_base.editor'] },
+    ])('shows $user a note instead of the warning', async ({ permissions }) => {
+      mockPermissions(permissions)
+      mockUntranslatedAnswer(false)
 
-    // One alert per header, so the warning survives the scroll swap.
-    await waitFor(() => {
-      expect(view.getAllByText('No translation available for this locale')).toHaveLength(2)
+      const view = await visitView(ANSWER_PATH)
+
+      await waitFor(() => {
+        expect(view.getAllByText('Not available in selected language')).toHaveLength(2)
+      })
+      expect(view.queryAllByText('No translation available for this locale')).toHaveLength(0)
     })
   })
 
-  it('does not warn about a missing translation for a translated answer', async () => {
+  it('docks no translation alert for a translated answer', async () => {
+    mockAnswer({ policy: { __typename: 'PolicyDefault', update: true, destroy: true } })
+
     const view = await visitView(ANSWER_PATH)
 
     // Both headers are mounted, so the answer title appears more than once.
     expect(await view.findAllByText('Some Knowledge Base Answer')).not.toHaveLength(0)
     expect(view.queryAllByText('No translation available for this locale')).toHaveLength(0)
+    expect(view.queryAllByText('Not available in selected language')).toHaveLength(0)
   })
 })

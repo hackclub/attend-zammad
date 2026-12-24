@@ -4,6 +4,8 @@ class HtmlSanitizer
   module Scrubber
     class Link < Base
       LINKABLE_URL_SCHEMES = URI.scheme_list.keys.map(&:downcase) - ['mailto'] + ['tel']
+      # URI.extract builds this regexp again on every call, which is slow on large HTML bodies.
+      LINKABLE_URL_REGEXP  = URI::RFC2396_PARSER.make_regexp(LINKABLE_URL_SCHEMES)
 
       attr_reader :external, :web_app_url_prefix
 
@@ -62,9 +64,8 @@ class HtmlSanitizer
       end
 
       def href_starts_with_protocol?(href_without_spaces)
-        CGI
-          .unescape(href_without_spaces)
-          .utf8_encode(fallback: :read_as_sanitized_binary)
+        TextEncoding
+          .utf8_encode(CGI.unescape(href_without_spaces), fallback: :read_as_sanitized_binary)
           .gsub(%r{[[:space:]]}, '')
           .downcase
           .start_with?('http', 'ftp', '//')
@@ -86,9 +87,9 @@ class HtmlSanitizer
         return if node.content.exclude?(':')
         return if node.ancestors.map(&:name).intersect?(%w[a pre])
 
-        URI.extract(node.content, LINKABLE_URL_SCHEMES)
-          .map { |u| u.sub(%r{[,.]$}, '') } # URI::extract captures trailing dots/commas
-          .grep_v(%r{^[^:]+:$}) # URI::extract will match, e.g., 'tel:'
+        node.content.to_enum(:scan, LINKABLE_URL_REGEXP).map { Regexp.last_match(0) }
+          .map { |u| u.sub(%r{[,.]$}, '') } # the regexp captures trailing dots/commas
+          .grep_v(%r{^[^:]+:$}) # the regexp also matches a bare scheme, e.g., 'tel:'
       end
 
       def ensure_href_present(node)
@@ -164,7 +165,7 @@ class HtmlSanitizer
       end
 
       def cleanup_target(string, **options)
-        cleaned_string = string.utf8_encode(fallback: :read_as_sanitized_binary)
+        cleaned_string = TextEncoding.utf8_encode(string, fallback: :read_as_sanitized_binary)
         cleaned_string = cleaned_string.gsub(%r{[[:space:]]}, '') if !options[:keep_spaces]
         cleaned_string = cleaned_string.strip
                                        .delete("\t\n\r\u0000")
@@ -172,21 +173,6 @@ class HtmlSanitizer
                                        .gsub(%r{<!--.*?-->}, '')
 
         sanitize_attachment_disposition(cleaned_string)
-      end
-
-      def sanitize_attachment_disposition(url)
-        @fqdn ||= Setting.get('fqdn')
-        uri = URI(url)
-
-        if uri.host == @fqdn && uri.query.present?
-          params = CGI.parse(uri.query || '')
-                      .tap { |p| p.merge!('disposition' => 'attachment') if p.include?('disposition') }
-          uri.query = URI.encode_www_form(params)
-        end
-
-        uri.to_s
-      rescue
-        url
       end
 
       def url_same?(url_new, url_old)
@@ -203,9 +189,8 @@ class HtmlSanitizer
       end
 
       def url_same_build(input)
-        url = CGI
-          .unescape(input.to_s)
-          .utf8_encode(fallback: :read_as_sanitized_binary)
+        url = TextEncoding
+          .utf8_encode(CGI.unescape(input.to_s), fallback: :read_as_sanitized_binary)
           .downcase
           .delete_suffix('/')
           .gsub(%r{[[:space:]]|\t|\n|\r}, '')

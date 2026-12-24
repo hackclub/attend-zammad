@@ -38,14 +38,14 @@ RSpec.describe Service::KnowledgeBase::Search do
     end
   end
 
-  def search_output(query = search_term, entity: :answer, scope: nil, for_user: user)
+  def search_output(query = search_term, entity: :answer, scope: nil, for_user: user, **)
     described_class
       .with_current_user(for_user)
-      .execute(query: query, knowledge_base: knowledge_base, entity: entity, scope: scope, locale: primary_locale)
+      .execute(query: query, knowledge_base: knowledge_base, entity: entity, scope: scope, locale: primary_locale, **)
   end
 
-  def search(query = search_term, entity: :answer, scope: nil, for_user: user)
-    search_output(query, entity: entity, scope: scope, for_user: for_user).results
+  def search(query = search_term, entity: :answer, scope: nil, for_user: user, **)
+    search_output(query, entity: entity, scope: scope, for_user: for_user, **).results
   end
 
   def visibility_of(category)
@@ -171,6 +171,14 @@ RSpec.describe Service::KnowledgeBase::Search do
       expect(search('')).to be_empty
     end
 
+    it 'finds nothing where Elasticsearch did not run the search' do
+      expect(search('laptop / email')).to be_empty
+    end
+
+    it 'raises where Elasticsearch did not run the search and the caller asks for it' do
+      expect { search('laptop / email', raise_on_failure: true) }.to raise_error(SearchIndexBackend::SearchFailedError)
+    end
+
     it 'finds answers' do
       expect(search.map(&:item)).to include(matching_answer)
     end
@@ -201,12 +209,18 @@ RSpec.describe Service::KnowledgeBase::Search do
       expect(highlighted(result_for(body_only_answer).body_preview)).to eq(['ocarina'])
     end
 
-    # The index holds the texts HTML-escaped for the legacy consumers, which render the fragments as
-    #   markup; the segments are plain text, so `&amp;` must come back as `&` — and `&nbsp;`, which
-    #   the indexer emits for a non-breaking space, as that space.
+    # The segments are plain text, so these characters have to survive indexing as themselves.
     context 'with HTML special characters in the title' do
+      def title_of(answer, query)
+        search(query).find { |result| result.item == answer }&.title_preview&.map(&:text)&.join
+      end
+
+      # A body of its own: the factory's Lorem body may contain `amplus`, which `amp` matches as
+      #   the backend appends a wildcard to the query.
       let(:ampersand_answer) do
-        create(:knowledge_base_answer, :published, category: category, translation_attributes: { title: 'Ocarina & order' })
+        create(:knowledge_base_answer, :published, category: category, translation_attributes: { title: 'Ocarina & order' }).tap do |answer|
+          answer.translations.first.content.update!(body: 'Sheet music for both.')
+        end
       end
 
       let(:nbsp_answer) do
@@ -220,19 +234,20 @@ RSpec.describe Service::KnowledgeBase::Search do
       end
 
       it 'previews an ampersand unescaped' do
-        expect(result_for(ampersand_answer).title_preview.map(&:text).join).to eq('Ocarina & order')
+        expect(title_of(ampersand_answer, 'ocarina')).to eq('Ocarina & order')
+      end
+
+      # https://github.com/zammad/zammad/issues/6369
+      it 'previews an ampersand unescaped for a wildcard search' do
+        expect(title_of(ampersand_answer, '*')).to eq('Ocarina & order')
+      end
+
+      it 'does not find the answer by the entity name of its ampersand' do
+        expect(search('amp').map(&:item)).not_to include(ampersand_answer)
       end
 
       it 'previews a non-breaking space and an angle bracket unescaped' do
         expect(result_for(nbsp_answer).title_preview.map(&:text).join).to eq("Ocarina\u00A0<3")
-      end
-
-      # The escaping leaves an `amp` term in the index, which a query that matches every term marks
-      #   as a hit of its own - https://github.com/zammad/zammad/issues/6369
-      it 'previews an ampersand unescaped for a query that matches every term' do
-        result = search('*').find { |elem| elem.item == ampersand_answer }
-
-        expect(result.title_preview.map(&:text).join).to eq('Ocarina & order')
       end
     end
 
@@ -275,14 +290,43 @@ RSpec.describe Service::KnowledgeBase::Search do
     # Filtered by permission before anything is counted: a draft is a hit for an editor and not one
     #   for a customer, and a tab badge has to say so.
     describe 'permission filtering' do
-      before do
+      let!(:draft_answer_hit) do
         create(:knowledge_base_answer, :draft, category: category, translation_attributes: { title: 'Ocarina repairs' })
+      end
+      let!(:internal_answer_hit) do
+        create(:knowledge_base_answer, :internal, category: category, translation_attributes: { title: 'Ocarina rentals' })
+      end
+
+      before do
         searchindex_model_reload([KnowledgeBase::Answer::Translation])
       end
 
-      it 'finds a draft for an editor but not for a customer' do
-        expect(search(for_user: create(:admin)).size)
-          .to eq(search(for_user: create(:customer)).size + 1)
+      it 'finds answers of every publication state for an editor' do
+        expect(search(for_user: create(:admin)).map(&:item)).to include(matching_answer, internal_answer_hit, draft_answer_hit)
+      end
+
+      it 'finds internal answers but no drafts for a reader', :aggregate_failures do
+        items = search(for_user: create(:agent)).map(&:item)
+
+        expect(items).to include(matching_answer, internal_answer_hit)
+        expect(items).not_to include(draft_answer_hit)
+      end
+
+      it 'finds published answers only for a customer', :aggregate_failures do
+        items = search(for_user: create(:customer)).map(&:item)
+
+        expect(items).to include(matching_answer)
+        expect(items).not_to include(internal_answer_hit, draft_answer_hit)
+      end
+
+      it 'finds no drafts or archived answers for an editor either, where they are left out', :aggregate_failures do
+        archived_answer_hit = create(:knowledge_base_answer, :archived, category: category, translation_attributes: { title: 'Ocarina history' })
+        searchindex_model_reload([KnowledgeBase::Answer::Translation])
+
+        items = search(for_user: create(:admin), include_drafts_and_archived: false).map(&:item)
+
+        expect(items).to include(matching_answer, internal_answer_hit)
+        expect(items).not_to include(draft_answer_hit, archived_answer_hit)
       end
     end
 
@@ -349,8 +393,8 @@ RSpec.describe Service::KnowledgeBase::Search do
     end
 
     # Granular permissions make KnowledgeBase.access_for_user :granular for anyone with a flat
-    #   editor/reader permission, but this user has neither - #flavor has to fall back to :public
-    #   for them regardless, or they would be filtered through grants they were never given.
+    #   editor/reader permission, but this user has neither - they search as :public and find the
+    #   published content they can browse, not nothing.
     context 'with granular permissions in effect, for a user without any knowledge base permission' do
       # Not the :agent factory - its default Agent role grants knowledge_base.reader (see
       #   db/seeds/permissions.rb), which is exactly the flat permission this example excludes.
@@ -362,7 +406,11 @@ RSpec.describe Service::KnowledgeBase::Search do
       end
 
       it 'takes the public path' do
-        expect(KnowledgeBase.access_for_user(user)).to eq(:public)
+        allow(SearchKnowledgeBaseBackend).to receive(:new).and_call_original
+
+        search
+
+        expect(SearchKnowledgeBaseBackend).to have_received(:new).with(hash_including(flavor: :public))
       end
 
       it 'still finds published answers outside the granted category' do
@@ -393,6 +441,15 @@ RSpec.describe Service::KnowledgeBase::Search do
       preview = result_for(body_only_answer).body_preview
 
       expect(preview.map(&:highlight)).to eq([false])
+    end
+
+    # The fallback lists the newest hits first, here the draft and the archived answer.
+    it 'leaves drafts and archived answers out where asked to, before it counts its hits' do
+      create(:knowledge_base_answer, :draft, category: category, translation_attributes: { title: 'Ocarina repairs' })
+      create(:knowledge_base_answer, :archived, category: category, translation_attributes: { title: 'Ocarina history' })
+
+      expect(search(for_user: create(:admin), include_drafts_and_archived: false, limit: 1).map(&:item))
+        .to contain_exactly(have_attributes(visibility: :published))
     end
 
     it_behaves_like 'an answers-only, unenriched search'

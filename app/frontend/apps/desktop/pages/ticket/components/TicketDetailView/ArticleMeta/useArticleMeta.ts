@@ -3,6 +3,7 @@
 import { computed, type Ref } from 'vue'
 
 import CommonDateTime from '#shared/components/CommonDateTime/CommonDateTime.vue'
+import { useTicketView } from '#shared/entities/ticket/composables/useTicketView.ts'
 import type { TicketArticle } from '#shared/entities/ticket/types.ts'
 import { i18n } from '#shared/i18n.ts'
 
@@ -11,6 +12,7 @@ import ArticleMetaAccountedTime from '#desktop/pages/ticket/components/TicketDet
 import ArticleMetaAddress from '#desktop/pages/ticket/components/TicketDetailView/ArticleMeta/ArticleMetaAddress.vue'
 import ArticleMetaDetectedLanguage from '#desktop/pages/ticket/components/TicketDetailView/ArticleMeta/ArticleMetaDetectedLanguage.vue'
 import type { ChannelMetaField } from '#desktop/pages/ticket/components/TicketDetailView/ArticleMeta/types.ts'
+import { useTicketInformation } from '#desktop/pages/ticket/composables/useTicketInformation.ts'
 
 const getNestedProperty = (article: TicketArticle, nestedKeys: string[]) => {
   return nestedKeys.reduce((accumulator, currentKey) => {
@@ -64,6 +66,24 @@ const getMetaAddressLabel = (
 }
 
 export const useArticleMeta = (article: Ref<TicketArticle>) => {
+  const { ticket, articleTranslation } = useTicketInformation()
+  const { isTicketAgent } = useTicketView(ticket)
+
+  // The subject is shown translated together with the body.
+  const translatedSubject = computed(() => {
+    if (!articleTranslation.isTranslationDisplayed(article.value.id)) return undefined
+
+    const translation = articleTranslation.translationFor(article.value.id)
+
+    return (translation?.status === 'done' && translation.subject) || undefined
+  })
+
+  const displayedArticle = computed(() =>
+    translatedSubject.value
+      ? { ...article.value, subject: translatedSubject.value }
+      : article.value,
+  )
+
   const links = computed(() => article.value.preferences?.links || [])
   const fields = computed(() => {
     const plugin = lookupArticlePlugin(article.value.type?.name as string)
@@ -117,7 +137,7 @@ export const useArticleMeta = (article: Ref<TicketArticle>) => {
         label: __('Detected language'),
         name: 'detectedLanguage',
         component: ArticleMetaDetectedLanguage,
-        show: () => !!article.value.detectedLanguage?.length,
+        show: () => isTicketAgent.value && !!article.value.detectedLanguage?.length,
         order: 375,
       },
       {
@@ -138,7 +158,7 @@ export const useArticleMeta = (article: Ref<TicketArticle>) => {
       },
     ]
 
-    return addNewFields(base as ChannelMetaField[], article)
+    return addNewFields(base as ChannelMetaField[], displayedArticle)
       .filter((field) => (field.show ? field.show(article.value) : true))
       .sort((a, b) => a.order - b.order)
   })

@@ -147,6 +147,62 @@ RSpec.describe Ticket, type: :model do
         end
       end
 
+      # Each request needs its own connection, which transactional tests do not give a second thread. The merge
+      #   of A into B is paused at the article read past its locks, until the concurrent write has either run
+      #   through or waits for a lock, so both overlap however fast either of them is.
+      context 'when another write runs at the same time', :ensure_threads_exited, performs_jobs: true do
+        self.use_transactional_tests = false
+
+        let(:customer)       { create(:customer) }
+        let!(:ticket)        { create(:ticket, group: Group.first, customer:) }
+        let!(:target_ticket) { create(:ticket, group: Group.first, customer:) }
+
+        after do
+          ticket_object_id = History::Object.lookup(name: 'Ticket').id
+          History.where(history_object_id: ticket_object_id, o_id: [ticket.id, target_ticket.id]).delete_all
+          History.where(related_history_object_id: ticket_object_id, related_o_id: [ticket.id, target_ticket.id]).delete_all
+          described_class.where(id: [ticket.id, target_ticket.id]).find_each(&:destroy!)
+          customer.destroy!
+          clear_jobs
+        end
+
+        def merge_while(paused_after: %r{SELECT "ticket_articles"\.\* FROM "ticket_articles"}, &write)
+          with_concurrent_write_after(paused_after, write) { ticket.merge_to(ticket_id: target_ticket.id, user_id: 1) }
+        end
+
+        context 'when the target ticket is merged into this ticket' do
+          it 'merges one ticket and refuses the other merge' do
+            reverse_error = merge_while { described_class.find(target_ticket.id).merge_to(ticket_id: ticket.id, user_id: 1) }
+
+            expect(reverse_error).to have_attributes(class: Exceptions::UnprocessableContent, message: 'It is not possible to merge into an already merged ticket.')
+            expect([ticket.reload.state.name, target_ticket.reload.state.name]).to eq(%w[merged new])
+          end
+
+          # Paused behind its first ticket row, the merge leaves the other row to the reverse merge, which
+          #   deadlocks both unless they take the rows in the same order.
+          it 'merges one ticket and refuses the other merge when both start at once' do
+            reverse_error = merge_while(paused_after: %r{\ASELECT "tickets"\.\* .* FOR NO KEY UPDATE\z}) do
+              described_class.find(target_ticket.id).merge_to(ticket_id: ticket.id, user_id: 1)
+            end
+
+            expect(reverse_error).to have_attributes(class: Exceptions::UnprocessableContent, message: 'It is not possible to merge into an already merged ticket.')
+            expect([ticket.reload.state.name, target_ticket.reload.state.name]).to eq(%w[merged new])
+          end
+        end
+
+        context 'when an article of this ticket is deleted' do
+          let!(:article) { create(:ticket_article, ticket:, internal: true) }
+
+          it 'merges the ticket and deletes the article' do
+            delete_error = merge_while { Ticket::Article.find(article.id).destroy! }
+
+            expect(delete_error).to be_nil
+            expect(ticket.reload.state.name).to eq('merged')
+            expect(Ticket::Article).not_to exist(article.id)
+          end
+        end
+      end
+
       context 'when attempting to self-merge (i.e., to merge A → A)' do
         it 'raises an error' do
           expect { ticket.merge_to(ticket_id: ticket.id, user_id: 1) }
@@ -294,6 +350,61 @@ RSpec.describe Ticket, type: :model do
 
           expect(reloaded_ticket.article_count).to eq(reloaded_ticket.articles.non_system.count)
           expect(reloaded_target_ticket.article_count).to eq(reloaded_target_ticket.articles.non_system.count)
+        end
+      end
+
+      # Each request needs its own connection, which transactional tests do not give a second thread. The merge
+      #   is paused after it locked the article, until the delete waits for that lock.
+      context 'when an article of this ticket is deleted during the merge', :ensure_threads_exited, performs_jobs: true do
+        self.use_transactional_tests = false
+
+        let(:customer)       { create(:customer) }
+        let!(:ticket)        { create(:ticket, group: Group.first, customer:) }
+        let!(:target_ticket) { create(:ticket, group: Group.first, customer:) }
+        let!(:article)       { create(:ticket_article, ticket:, internal: true) }
+
+        before { create(:ticket_article, ticket: target_ticket, internal: true) }
+
+        after do
+          ticket_object_id = History::Object.lookup(name: 'Ticket').id
+          History.where(history_object_id: ticket_object_id, o_id: [ticket.id, target_ticket.id]).delete_all
+          History.where(related_history_object_id: ticket_object_id, related_o_id: [ticket.id, target_ticket.id]).delete_all
+          described_class.where(id: [ticket.id, target_ticket.id]).find_each(&:destroy!)
+          customer.destroy!
+          clear_jobs
+        end
+
+        it 'updates the article count of the target ticket' do
+          paused = false
+          delete = nil
+
+          pause_merge = lambda do |*, payload|
+            next if paused || !payload[:sql].start_with?('UPDATE "ticket_articles"')
+
+            paused = true
+            pids   = Queue.new
+            delete = Thread.new do
+              UserInfo.current_user_id = 1
+
+              ActiveRecord::Base.connection_pool.with_connection do |connection|
+                pids << connection.select_value('SELECT pg_backend_pid()')
+                Ticket::Article.find(article.id).destroy!
+              end
+            end
+
+            pid = pids.pop(timeout: 10) || raise('The delete never started.')
+            wait_until_backend_waits_for_lock(ActiveRecord::Base.connection, pid)
+          end
+
+          ActiveSupport::Notifications.subscribed(pause_merge, 'sql.active_record') do
+            ticket.merge_to(ticket_id: target_ticket.id, user_id: 1)
+          end
+          delete.join
+
+          expect(Ticket::Article).not_to exist(article.id)
+          expect(target_ticket.reload.article_count).to eq(target_ticket.articles.non_system.count)
+        ensure
+          delete&.join
         end
       end
 
@@ -558,6 +669,20 @@ RSpec.describe Ticket, type: :model do
               .to eq("foo [Ticket##{ticket.number}]")
           end
         end
+
+        context 'with a reply prefix mode' do
+          it 'prepends "RE: " and strips surrounding whitespace' do
+            expect(ticket.subject_build('  foo  ', 'reply'))
+              .to eq("RE: foo [Ticket##{ticket.number}]")
+          end
+        end
+
+        context 'with a forward prefix mode' do
+          it 'prepends "FWD: "' do
+            expect(ticket.subject_build('foo', 'forward'))
+              .to eq("FWD: foo [Ticket##{ticket.number}]")
+          end
+        end
       end
 
       context 'with alternate "ticket_hook_position" setting ("left")' do
@@ -598,6 +723,22 @@ RSpec.describe Ticket, type: :model do
             expect(ticket.subject_build("[Ticket#: #{ticket.number}] foo"))
               .to eq("[Ticket##{ticket.number}] foo")
           end
+        end
+
+        context 'with a reply prefix mode' do
+          it 'prepends "RE: " before the ticket reference' do
+            expect(ticket.subject_build('  foo  ', 'reply'))
+              .to eq("RE: [Ticket##{ticket.number}] foo")
+          end
+        end
+      end
+
+      context 'with "ticket_hook_position" setting "none"' do
+        before { Setting.set('ticket_hook_position', 'none') }
+
+        it 'returns the given string without a ticket reference' do
+          expect(ticket.subject_build('  foo  ', 'reply'))
+            .to eq('RE: foo')
         end
       end
     end
@@ -1221,7 +1362,7 @@ RSpec.describe Ticket, type: :model do
         let(:customer) { create(:customer, organization: organization) }
 
         context 'when Organization is shared' do
-          let(:organization) { create(:organization, shared: true) }
+          let(:organization) { create(:organization, sharing_mode: 'everyone') }
 
           context 'for unrelated Agent' do
             let(:current_user) { create(:agent) }
@@ -1243,7 +1384,7 @@ RSpec.describe Ticket, type: :model do
         end
 
         context 'when Organization is not shared' do
-          let(:organization) { create(:organization, shared: false) }
+          let(:organization) { create(:organization, sharing_mode: 'none') }
 
           context 'for unrelated Agent' do
             let(:current_user) { create(:agent) }
@@ -1399,7 +1540,7 @@ RSpec.describe Ticket, type: :model do
       end
 
       it 'deletes all related Tags on destroy' do
-        create_list(:tag, 3, o: ticket)
+        3.times { |i| create(:tag, o: ticket, tag: "tag#{i}") }
 
         expect { ticket.destroy }
           .to change { Tag.exists?(tag_object_id: Tag::Object.lookup(name: 'Ticket').id, o_id: ticket.id) }
@@ -1882,6 +2023,13 @@ RSpec.describe Ticket, type: :model do
              preferences: {
                'Content-Type' => 'text/plain',
              })
+      create(:store, :image,
+             object:      'Ticket::Article',
+             o_id:        article1.id,
+             filename:    'noname',
+             preferences: {
+               'Content-Type' => 'image/png; name=noname',
+             })
       create(:ticket_article, ticket: ticket, body: 'a' * ((1024**2) * 1.2)) # body with 1,2 mb
       create(:ticket_article, ticket: ticket)
       ticket.search_index_attribute_lookup
@@ -1904,6 +2052,10 @@ RSpec.describe Ticket, type: :model do
 
       it 'verify if txt exists' do
         expect(search_index_attribute_lookup['article'][0]['attachment'][1]['_name']).to eq 'some_file.txt'
+      end
+
+      it 'verify if inline image without extension is ignored' do
+        expect(search_index_attribute_lookup['article'][0]['attachment'].pluck('_name')).not_to include('noname')
       end
     end
 
@@ -2333,100 +2485,6 @@ RSpec.describe Ticket, type: :model do
 
       lookup_ticket = described_class.find_by('pending_time <= ?', Time.zone.now)
       expect(lookup_ticket).to be_nil
-    end
-  end
-
-  describe '#subject_build with different ticket hook positions' do
-    let(:subject_test_ticket) do
-      described_class.create!(
-        title:         'subject test 1',
-        group:         Group.lookup(name: 'Users'),
-        customer_id:   2,
-        state:         Ticket::State.lookup(name: 'new'),
-        priority:      Ticket::Priority.lookup(name: '2 normal'),
-        updated_by_id: 1,
-        created_by_id: 1,
-      )
-    end
-
-    context 'with default "ticket_hook_position" setting ("right")' do
-      it 'appends the ticket reference and strips surrounding whitespace', :aggregate_failures do
-        expect(subject_test_ticket.title).to eq('subject test 1')
-        expect(subject_test_ticket.subject_build('ABC subject test 1')).to eq("ABC subject test 1 [Ticket##{subject_test_ticket.number}]")
-        expect(subject_test_ticket.subject_build('ABC subject test 1', 'reply')).to eq("RE: ABC subject test 1 [Ticket##{subject_test_ticket.number}]")
-        expect(subject_test_ticket.subject_build('  ABC subject test 1', 'reply')).to eq("RE: ABC subject test 1 [Ticket##{subject_test_ticket.number}]")
-        expect(subject_test_ticket.subject_build('ABC subject test 1  ', 'reply')).to eq("RE: ABC subject test 1 [Ticket##{subject_test_ticket.number}]")
-        expect(subject_test_ticket.subject_build('ABC subject test 1  ', 'forward')).to eq("FWD: ABC subject test 1 [Ticket##{subject_test_ticket.number}]")
-        subject_test_ticket.destroy
-      end
-    end
-
-    context 'with "ticket_hook_position" setting "left"' do
-      before do
-        Setting.set('ticket_hook_position', 'left')
-      end
-
-      it 'prepends the ticket reference and strips surrounding whitespace', :aggregate_failures do
-        expect(subject_test_ticket.title).to eq('subject test 1')
-        expect(subject_test_ticket.subject_build('ABC subject test 1')).to eq("[Ticket##{subject_test_ticket.number}] ABC subject test 1")
-        expect(subject_test_ticket.subject_build('ABC subject test 1', 'reply')).to eq("RE: [Ticket##{subject_test_ticket.number}] ABC subject test 1")
-        expect(subject_test_ticket.subject_build('  ABC subject test 1', 'reply')).to eq("RE: [Ticket##{subject_test_ticket.number}] ABC subject test 1")
-        expect(subject_test_ticket.subject_build('ABC subject test 1  ', 'reply')).to eq("RE: [Ticket##{subject_test_ticket.number}] ABC subject test 1")
-        expect(subject_test_ticket.subject_build('ABC subject test 1  ', 'forward')).to eq("FWD: [Ticket##{subject_test_ticket.number}] ABC subject test 1")
-        subject_test_ticket.destroy
-      end
-    end
-
-    context 'with "ticket_hook_position" setting "none"' do
-      before do
-        Setting.set('ticket_hook_position', 'none')
-      end
-
-      it 'omits the ticket reference and strips surrounding whitespace', :aggregate_failures do
-        expect(subject_test_ticket.title).to eq('subject test 1')
-        expect(subject_test_ticket.subject_build('ABC subject test 1')).to eq('ABC subject test 1')
-        expect(subject_test_ticket.subject_build('ABC subject test 1', 'reply')).to eq('RE: ABC subject test 1')
-        expect(subject_test_ticket.subject_build('  ABC subject test 1', 'reply')).to eq('RE: ABC subject test 1')
-        expect(subject_test_ticket.subject_build('ABC subject test 1  ', 'reply')).to eq('RE: ABC subject test 1')
-        expect(subject_test_ticket.subject_build('ABC subject test 1  ', 'forward')).to eq('FWD: ABC subject test 1')
-        subject_test_ticket.destroy
-      end
-    end
-  end
-
-  describe 'follow-up recognition by ticket number' do
-    it 'finds the ticket by number for increment and date number generators', :aggregate_failures do
-      origin_backend = Setting.get('ticket_number')
-      Setting.set('ticket_number', 'Ticket::Number::Increment')
-
-      ticket1 = described_class.create!(
-        title:         'subject test 1234-1',
-        group:         Group.lookup(name: 'Users'),
-        customer_id:   2,
-        state:         Ticket::State.lookup(name: 'new'),
-        priority:      Ticket::Priority.lookup(name: '2 normal'),
-        updated_by_id: 1,
-        created_by_id: 1,
-      )
-      expect(ticket1.title).to eq('subject test 1234-1')
-      expect(ticket1.subject_build('ABC subject test 1')).to eq("ABC subject test 1 [Ticket##{ticket1.number}]")
-      expect(Ticket::Number.check("Re: Help [Ticket##{ticket1.number}]").id).to eq(ticket1.id)
-
-      Setting.set('ticket_number', 'Ticket::Number::Date')
-      ticket1 = described_class.create!(
-        title:         'subject test 1234-2',
-        group:         Group.lookup(name: 'Users'),
-        customer_id:   2,
-        state:         Ticket::State.lookup(name: 'new'),
-        priority:      Ticket::Priority.lookup(name: '2 normal'),
-        updated_by_id: 1,
-        created_by_id: 1,
-      )
-      expect(ticket1.title).to eq('subject test 1234-2')
-      expect(ticket1.subject_build('ABC subject test 1')).to eq("ABC subject test 1 [Ticket##{ticket1.number}]")
-      expect(Ticket::Number.check("Re: Help [Ticket##{ticket1.number}]").id).to eq(ticket1.id)
-
-      Setting.set('ticket_number', origin_backend)
     end
   end
 

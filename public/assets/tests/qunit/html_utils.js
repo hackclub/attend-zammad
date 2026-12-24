@@ -193,6 +193,42 @@ QUnit.test("html2text", assert => {
   result = App.Utils.html2text(source)
   assert.equal(result, should, source)
 
+  // first line left unwrapped by the browser
+  source = "Hello<div>1</div><div>2</div>"
+  should = "Hello\n1\n2"
+  result = App.Utils.html2text(source)
+  assert.equal(result, should, source)
+
+  source = "<b>Hello</b><div>1</div>"
+  should = "Hello\n1"
+  result = App.Utils.html2text(source)
+  assert.equal(result, should, source)
+
+  source = "Hello<div><br></div><div>1</div>"
+  should = "Hello\n\n1"
+  result = App.Utils.html2text(source)
+  assert.equal(result, should, source)
+
+  source = "<div><div>Some</div></div><div>Value</div>"
+  should = "Some\n\nValue"
+  result = App.Utils.html2text(source)
+  assert.equal(result, should, source)
+
+  source = "Hello<div class=\"x\">1</div>"
+  should = "Hello\n1"
+  result = App.Utils.html2text(source)
+  assert.equal(result, should, source)
+
+  source = "<div>Some</div>  <div>Value</div>"
+  should = "Some\nValue"
+  result = App.Utils.html2text(source)
+  assert.equal(result, should, source)
+
+  source = "Hello<div title=\"a>b\">1</div><div title='c>d'><br></div><div title=\"e&gt;f\">2</div>"
+  should = "Hello\n1\n\n2"
+  result = App.Utils.html2text(source)
+  assert.equal(result, should, source)
+
   // in raw format, without cleanup
   source = "<div>Some</div><div>1234</div>"
   should = "Some\n1234\n"
@@ -226,6 +262,52 @@ QUnit.test("html2text", assert => {
 
   source = "<p><span>Was\nsoll verbessert werden:</span></p>"
   should = "Was soll verbessert werden:\n"
+  result = App.Utils.html2text(source, true)
+  assert.equal(result, should, source)
+
+  // first line left unwrapped by the browser
+  source = "Hello<div>1</div><div>2</div><div>3</div><div>4</div>"
+  should = "Hello\n1\n2\n3\n4\n"
+  result = App.Utils.html2text(source, true)
+  assert.equal(result, should, source)
+
+  source = "Hello<p>1</p>"
+  should = "Hello\n1\n"
+  result = App.Utils.html2text(source, true)
+  assert.equal(result, should, source)
+
+  source = "<b>Hello</b><div>1</div>"
+  should = "Hello\n1\n"
+  result = App.Utils.html2text(source, true)
+  assert.equal(result, should, source)
+
+  source = "Hello<div><br></div><div>1</div>"
+  should = "Hello\n\n1\n"
+  result = App.Utils.html2text(source, true)
+  assert.equal(result, should, source)
+
+  source = "<div>Some</div><div><br></div><div>Test</div>"
+  should = "Some\n\nTest\n"
+  result = App.Utils.html2text(source, true)
+  assert.equal(result, should, source)
+
+  source = "<div><div>Some</div></div>"
+  should = "Some\n\n"
+  result = App.Utils.html2text(source, true)
+  assert.equal(result, should, source)
+
+  source = "Hello<p dir=\"auto\"><br></p><p dir=\"auto\">1</p>"
+  should = "Hello\n\n1\n"
+  result = App.Utils.html2text(source, true)
+  assert.equal(result, should, source)
+
+  source = "<div>Some</div>  <div>Value</div>"
+  should = "Some\nValue\n"
+  result = App.Utils.html2text(source, true)
+  assert.equal(result, should, source)
+
+  source = "Hello<div title=\"a>b\">1</div><div title='c>d'><br></div><div title=\"e&gt;f\">2</div>"
+  should = "Hello\n1\n\n2\n"
   result = App.Utils.html2text(source, true)
   assert.equal(result, should, source)
 
@@ -1734,6 +1816,26 @@ QUnit.test("check replace tags", assert => {
   }
   verify = App.Utils.replaceTags(message, data)
   assert.equal(verify, result)
+
+  message = "#{ticket.organization.shared} #{ticket.organization.sharing_mode}"
+  result  = 'true per_member'
+  data    = { ticket: { organization: { shared: true, sharing_mode: 'per_member' } } }
+  verify  = App.Utils.replaceTags(message, data)
+  assert.equal(verify, result, 'ticket sharing of an admin of organizations')
+
+  result  = '- -'
+  data    = { ticket: { organization: { name: 'Org' } } }
+  verify  = App.Utils.replaceTags(message, data)
+  assert.equal(verify, result, 'ticket sharing of an agent without admin.organization')
+
+  message = "#{ticket.organization.sharing_member_ids} #{ticket.organization.sharing_member_ids.0} #{organization.sharing_role_ids}"
+  result  = '- - -'
+  data    = {
+    ticket:       { organization: { sharing_member_ids: [12, 13] } },
+    organization: new App.Organization({ id: 5, sharing_role_ids: [3] }),
+  }
+  verify  = App.Utils.replaceTags(message, data)
+  assert.equal(verify, result, 'selected members and roles of the ticket sharing')
 });
 
 // check attribute validation
@@ -2730,6 +2832,60 @@ QUnit.test('check getRecipientArticle format', assert => {
   verify = App.Utils.getRecipientArticle(ticket, article, article.created_by, article.type)
   assert.deepEqual(verify, result)
 
+  // the address of the agent holds characters with a meaning in regular expressions
+  article = {
+    message_id: 'message_id8',
+    created_by: {
+      login: 'login',
+      firstname: 'Jane',
+      lastname: 'Agent',
+      email: 'jane+support@example.com',
+    },
+    type: {
+      name: 'email',
+    },
+    sender: {
+      name: 'Agent',
+    },
+    from: 'Jane Agent <jane+support@example.com>',
+    to: 'customer@example.com',
+  }
+  result = {
+    to:          'customer@example.com',
+    cc:          '',
+    body:        '',
+    in_reply_to: 'message_id8',
+  }
+  verify = App.Utils.getRecipientArticle(ticket, article, article.created_by, article.type)
+  assert.deepEqual(verify, result)
+
+  // the address of the agent is in single quotes
+  article.from = "'Jane+Support@example.com'"
+  verify = App.Utils.getRecipientArticle(ticket, article, article.created_by, article.type)
+  assert.deepEqual(verify, result)
+
+  // the address of the agent is only a part of the sender address
+  article.from = 'Other <otherjane+support@example.com>'
+  result = {
+    to:          'otherjane+support@example.com',
+    cc:          '',
+    body:        '',
+    in_reply_to: 'message_id8',
+  }
+  verify = App.Utils.getRecipientArticle(ticket, article, article.created_by, article.type)
+  assert.deepEqual(verify, result)
+
+  // the address of the agent is only in the name of the sender
+  article.from = '"jane+support@example.com via Portal" <noreply@example.com>'
+  result = {
+    to:          'noreply@example.com',
+    cc:          '',
+    body:        '',
+    in_reply_to: 'message_id8',
+  }
+  verify = App.Utils.getRecipientArticle(ticket, article, article.created_by, article.type)
+  assert.deepEqual(verify, result)
+
   customer = {
     login: 'login',
     firstname: 'firstname',
@@ -2869,7 +3025,7 @@ QUnit.test('check getRecipientArticle format', assert => {
     cc: 'zammad@example.com, customer@example.com',
   }
   result = {
-    to:          'customer@example.com, agent@example.com',
+    to:          'customeR@EXAMPLE.com, agent@example.com',
     cc:          'zammad@example.com',
     body:        '',
     in_reply_to: 'message_id12',
@@ -2906,7 +3062,7 @@ QUnit.test('check getRecipientArticle format', assert => {
     cc: 'zammad@example.com, customer2@example.com',
   }
   result = {
-    to:          'customer@example.com, agent@example.com',
+    to:          'customeR@EXAMPLE.com, Agent@Example.com',
     cc:          'customer2@example.com',
     body:        '',
     in_reply_to: 'message_id13',
@@ -2951,7 +3107,7 @@ QUnit.test('check getRecipientArticle format', assert => {
     cc: 'zammad@example.com, customer2@example.com',
   }
   result = {
-    to:          'customer@example.com, agent@example.com',
+    to:          'customeR@EXAMPLE.com, Agent@Example.com',
     cc:          'customer2@example.com',
     body:        '',
     in_reply_to: 'message_id14',
@@ -2990,7 +3146,7 @@ QUnit.test('check getRecipientArticle format', assert => {
     cc: 'zammad@example.com, customer2@example.com',
   }
   result = {
-    to:          'customer@example.com, agent@example.com',
+    to:          'customeR@EXAMPLE.com, agent@example.com',
     cc:          'customer2@example.com',
     body:        '',
     in_reply_to: 'message_id15',
@@ -3197,7 +3353,7 @@ QUnit.test('check getRecipientArticle format', assert => {
     cc: '',
   }
   result = {
-    to:          'agent@example.com',
+    to:          'Agent@Example.com',
     cc:          '',
     body:        '',
     in_reply_to: 'message_id20',
@@ -3236,7 +3392,7 @@ QUnit.test('check getRecipientArticle format', assert => {
     cc: '',
   }
   result = {
-    to:          'agent@example.com',
+    to:          'Agent@Example.com',
     cc:          '',
     body:        '',
     in_reply_to: 'message_id20',
@@ -3428,6 +3584,73 @@ QUnit.test('check getRecipientArticle format', assert => {
     in_reply_to: 'message_id22',
   }
   verify = App.Utils.getRecipientArticle(ticket, article, article.created_by, article.type, email_addresses)
+  assert.deepEqual(verify, result)
+
+  // Addresses keep their case, duplicates are found regardless of it (#6497)
+
+  article = {
+    type: {
+      name: 'email',
+    },
+    sender: {
+      name: 'Customer',
+    },
+    from: 'Platform <Notify+AbCdEf@Example.com>',
+    to: 'Zammad@example.com, Other+XyZ@example.com',
+    cc: 'notify+abcdef@example.com, Third+QrS@example.com',
+    message_id: 'message_id23',
+    created_by: {
+      login: 'login',
+      firstname: 'firstname',
+      lastname: 'lastname',
+      email: 'notify+abcdef@example.com',
+    },
+  }
+  email_addresses = [{ email: 'zammad@example.com'}]
+  result = {
+    to:          'Notify+AbCdEf@Example.com',
+    cc:          '',
+    body:        '',
+    in_reply_to: 'message_id23',
+  }
+  verify = App.Utils.getRecipientArticle(ticket, article, article.created_by, article.type, email_addresses)
+  assert.deepEqual(verify, result)
+
+  result = {
+    to:          'Other+XyZ@example.com, Notify+AbCdEf@Example.com',
+    cc:          'Third+QrS@example.com',
+    body:        '',
+    in_reply_to: 'message_id23',
+  }
+  verify = App.Utils.getRecipientArticle(ticket, article, article.created_by, article.type, email_addresses, true)
+  assert.deepEqual(verify, result)
+
+  // An address in single quotes is the same recipient as the plain one
+
+  article = {
+    type: {
+      name: 'email',
+    },
+    sender: {
+      name: 'Customer',
+    },
+    from: "'Notify+AbCdEf@Example.com'",
+    to: "'Zammad@example.com', Notify+AbCdEf@Example.com, Other+XyZ@example.com",
+    message_id: 'message_id24',
+    created_by: {
+      login: 'login',
+      firstname: 'firstname',
+      lastname: 'lastname',
+      email: 'notify+abcdef@example.com',
+    },
+  }
+  result = {
+    to:          'Other+XyZ@example.com, Notify+AbCdEf@Example.com',
+    cc:          '',
+    body:        '',
+    in_reply_to: 'message_id24',
+  }
+  verify = App.Utils.getRecipientArticle(ticket, article, article.created_by, article.type, email_addresses, true)
   assert.deepEqual(verify, result)
 
 });
@@ -3769,4 +3992,34 @@ QUnit.test("#buildEmailAddress", assert => {
     App.Utils.buildEmailAddress('Somebody @ "Company"', 'some.body@example.com'),
     '"Somebody @ \\"Company\\"" <some.body@example.com>'
   )
+})
+
+QUnit.test("safeUrl", assert => {
+  // Urls safe to render into an href are returned unchanged.
+  assert.equal(App.Utils.safeUrl('https://example.com'), 'https://example.com')
+  assert.equal(App.Utils.safeUrl('http://example.com'), 'http://example.com')
+  assert.equal(App.Utils.safeUrl('mailto:john.doe@example.com'), 'mailto:john.doe@example.com')
+  assert.equal(App.Utils.safeUrl('tel:+1234567890'), 'tel:+1234567890')
+  assert.equal(App.Utils.safeUrl('/api/v1/ticket_article_plain/1'), '/api/v1/ticket_article_plain/1')
+  assert.equal(App.Utils.safeUrl('#anchor'), '#anchor')
+
+  // Schemes which would execute script are dropped, regardless of case.
+  assert.equal(App.Utils.safeUrl('javascript:alert(1)'), '')
+  assert.equal(App.Utils.safeUrl('JavaScript:alert(1)'), '')
+  assert.equal(App.Utils.safeUrl('vbscript:msgbox(1)'), '')
+
+  // This one only renders web links, so data:/blob: are dropped here as well.
+  assert.equal(App.Utils.safeUrl('data:text/html,<script>alert(1)</script>'), '')
+  assert.equal(App.Utils.safeUrl('blob:https://example.com/1234'), '')
+
+  // Control characters are ignored by browsers when parsing a scheme, so they
+  //   must not be usable to smuggle one past the allowlist.
+  assert.equal(App.Utils.safeUrl('java\tscript:alert(1)'), '')
+  assert.equal(App.Utils.safeUrl('java\nscript:alert(1)'), '')
+  assert.equal(App.Utils.safeUrl('  javascript:alert(1)'), '')
+
+  // Blank input yields a blank href.
+  assert.equal(App.Utils.safeUrl(''), '')
+  assert.equal(App.Utils.safeUrl(undefined), '')
+  assert.equal(App.Utils.safeUrl(null), '')
 })

@@ -12,6 +12,9 @@ class GraphqlController < ApplicationController
     end
   }
 
+  # Nested inside the transaction handling, so what its final commit changes reaches every browser tab.
+  around_action :with_subscription_origin
+
   def execute
     if params[:_json]
       return render json: multiplex
@@ -27,6 +30,14 @@ class GraphqlController < ApplicationController
   end
 
   private
+
+  # Rails logs the filtered copy before controller callbacks run.
+  def process_action(*)
+    logged = request.filtered_parameters
+    Array.wrap(logged['_json'] || logged).each { |operation| Gql::OperationLogFilter.filter!(operation) }
+
+    super
+  end
 
   def multiplex
     queries = params[:_json].map do |param|
@@ -55,9 +66,21 @@ class GraphqlController < ApplicationController
       sid:             session.id,
       current_user:    current_user && UserContext.new(current_user, token),
       current_user_id: current_user&.id,
-      # :controller is used by login/logout mutations and MUST NOT be used otherwise.
+      # :controller is used by login/logout mutations and the CSRF verification, and MUST NOT be used otherwise.
       controller:      self,
+      remote_ip:       request.remote_ip,
+      origin:          request.origin,
+      # Only the channel serves foreign websites, see ApplicationCable::Connection#foreign_origin?.
+      foreign_origin:  false,
     }
+  end
+
+  def with_subscription_origin(&)
+    Gql::SubscriptionOrigin.with(
+      browser_tab_id:     request.headers['X-Zammad-Browser-Tab-Id'],
+      skip_subscriptions: request.headers['X-Zammad-Skip-Subscriptions'].to_s.split(','),
+      &
+    )
   end
 
   # Handle variables in form data, JSON body, or a blank value

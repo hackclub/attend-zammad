@@ -76,8 +76,16 @@ query detailSearch(
         id
         internalId
         name
-        shared
+        sharingMode
         active
+      }
+      ... on ChatSession {
+        id
+        internalId
+        name
+        # Aliased: the ticket's `state` above is an object.
+        sessionState: state
+        createdAt
       }
       ... on KnowledgeBaseAnswerTranslation {
         id
@@ -91,7 +99,9 @@ query detailSearch(
           }
         }
         kbLocale {
+          id
           systemLocale {
+            id
             locale
           }
         }

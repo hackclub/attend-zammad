@@ -1,16 +1,24 @@
 // Copyright (C) 2012-2026 Zammad Foundation, https://zammad-foundation.org/
 
-import { waitFor } from '@testing-library/vue'
+import { waitFor, within } from '@testing-library/vue'
 import { defineComponent, nextTick, reactive, ref } from 'vue'
 
 import { getGraphQLMockCalls } from '#tests/graphql/builders/mocks.ts'
 import { renderComponent } from '#tests/support/components/index.ts'
 import { waitForNextTick } from '#tests/support/utils.ts'
 
+import { useNotifications } from '#shared/components/CommonNotifications/useNotifications.ts'
 import { createArticleTranslationMock } from '#shared/entities/ticket-article/__tests__/mocks/articleTranslation.ts'
 import { createDummyArticle } from '#shared/entities/ticket-article/__tests__/mocks/ticket-articles.ts'
 import { createDummyTicket } from '#shared/entities/ticket-article/__tests__/mocks/ticket.ts'
+import {
+  NO_RESULT_ERROR,
+  NO_TARGET_LOCALE_ERROR,
+} from '#shared/entities/ticket-article/composables/useTicketArticleTranslation.ts'
 import type { ArticleTranslation } from '#shared/entities/ticket-article/stores/types.ts'
+import { AiAnalyticsUsageDocument } from '#shared/graphql/mutations/aiAnalyticsUsage.api.ts'
+import { waitForAiAnalyticsUsageMutationCalls } from '#shared/graphql/mutations/aiAnalyticsUsage.mocks.ts'
+import { EnumTicketArticleTranslationSkipReason } from '#shared/graphql/types.ts'
 import { convertToGraphQLId } from '#shared/graphql/utils.ts'
 import { i18n } from '#shared/i18n.ts'
 
@@ -56,6 +64,8 @@ const renderBody = (
     {
       router: true,
       store: true,
+      // CommonAIFeedback holds a FormKit comment field, which Vue resolves even while it is hidden.
+      form: true,
     },
   )
 }
@@ -326,7 +336,7 @@ describe('ArticleBubbleBody', () => {
       expect(await wrapper.findByText('Welt')).toBeInTheDocument()
       expect(wrapper.queryByText('world')).not.toBeInTheDocument()
       expect(wrapper.getByTestId('article-translation-attribution')).toHaveTextContent(
-        'Translated by AI',
+        'Translated by AI, some formatting may be lost.',
       )
     })
 
@@ -347,11 +357,143 @@ describe('ArticleBubbleBody', () => {
 
       expect(await wrapper.findByText('Hallo <Welt>')).toBeInTheDocument()
       expect(wrapper.getByTestId('article-translation-attribution')).toHaveTextContent(
-        'Translated automatically',
+        'Machine-translated, some formatting may be lost.',
       )
     })
 
-    // The waiting is shown on the translate button, not in place of the article.
+    describe('while translating', () => {
+      beforeEach(() => {
+        vi.useFakeTimers()
+      })
+
+      afterEach(() => {
+        vi.useRealTimers()
+      })
+
+      const renderTranslating = (translation: ArticleTranslation | undefined) => {
+        const state = ref(translation)
+        articleTranslation.translationFor = () => state.value
+
+        const wrapper = renderBody(
+          createDummyArticle({ bodyWithUrls: 'Hello', contentType: 'text/plain' }),
+          false,
+        )
+
+        return { state, wrapper }
+      }
+
+      const progress = (wrapper: ReturnType<typeof renderBody>) =>
+        wrapper.queryByTestId('article-translation-progress')
+
+      it('shows nothing for a translation that resolves quickly', async () => {
+        const { state, wrapper } = renderTranslating({ status: 'pending', backend: 'ai' })
+
+        await vi.advanceTimersByTimeAsync(400)
+        state.value = { status: 'done', content: 'Hallo', backend: 'ai', translated: true }
+        await vi.advanceTimersByTimeAsync(1000)
+
+        expect(progress(wrapper)).not.toBeInTheDocument()
+        expect(wrapper.getByTestId('article-translation-attribution')).toBeInTheDocument()
+      })
+
+      it.each([
+        ['ai', false],
+        ['deepl', true],
+        [undefined, true],
+      ])(
+        'names the state once it takes a while, with the stripe of %s',
+        async (backend, machine) => {
+          const { wrapper } = renderTranslating({ status: 'pending', backend })
+
+          const status = wrapper.getByTestId('article-translation-status')
+
+          await vi.advanceTimersByTimeAsync(400)
+          expect(progress(wrapper)).not.toBeInTheDocument()
+          expect(status).toBeEmptyDOMElement()
+
+          await vi.advanceTimersByTimeAsync(100)
+          // The same region, announced as it changes; the visible label is not read twice.
+          expect(wrapper.getByTestId('article-translation-status')).toBe(status)
+          expect(status).toHaveAttribute('role', 'status')
+          expect(status).toHaveTextContent('Translation in progress…')
+          expect(progress(wrapper)).toHaveAttribute('aria-hidden', 'true')
+          expect(progress(wrapper)).toHaveTextContent('Translation in progress…')
+          expect(progress(wrapper)).not.toHaveTextContent(/AI|deepl/i)
+
+          const stripe = wrapper.getByTestId('article-translation-progress-stripe')
+          expect(stripe).toHaveClass('translation-stripe')
+          expect(stripe.classList.contains('translation-stripe-machine')).toBe(machine)
+
+          // The original stays readable, and so does its toolbar.
+          expect(wrapper.getByText('Hello')).toBeInTheDocument()
+          expect(wrapper.getByTestId('article-content')).toBeVisible()
+        },
+      )
+
+      it('gives way to the attribution when the translation lands', async () => {
+        const { state, wrapper } = renderTranslating({ status: 'pending', backend: 'ai' })
+        await vi.advanceTimersByTimeAsync(500)
+        expect(progress(wrapper)).toBeInTheDocument()
+
+        state.value = { status: 'done', content: 'Hallo', backend: 'ai', translated: true }
+        await nextTick()
+
+        expect(progress(wrapper)).not.toBeInTheDocument()
+        expect(wrapper.getByTestId('article-translation-attribution')).toBeInTheDocument()
+      })
+
+      it('goes when the translation fails, and waits again for the next one', async () => {
+        const { state, wrapper } = renderTranslating({ status: 'pending', backend: 'ai' })
+        await vi.advanceTimersByTimeAsync(500)
+
+        state.value = { status: 'error', error: 'Provider down' }
+        await nextTick()
+        expect(progress(wrapper)).not.toBeInTheDocument()
+
+        state.value = { status: 'pending', backend: 'ai' }
+        await vi.advanceTimersByTimeAsync(400)
+        expect(progress(wrapper)).not.toBeInTheDocument()
+        await vi.advanceTimersByTimeAsync(100)
+        expect(progress(wrapper)).toBeInTheDocument()
+      })
+
+      it('shows the same state while a shown translation is regenerated', async () => {
+        const translated = {
+          status: 'done',
+          content: 'Hallo',
+          backend: 'ai',
+          translated: true,
+          analytics: { run: { id: convertToGraphQLId('AIAnalyticsRun', 1) } },
+        } as const
+        const { state, wrapper } = renderTranslating({ ...translated, regenerating: true })
+
+        await vi.advanceTimersByTimeAsync(400)
+        expect(progress(wrapper)).not.toBeInTheDocument()
+        expect(wrapper.getByTestId('article-translation-attribution')).toBeInTheDocument()
+
+        await vi.advanceTimersByTimeAsync(100)
+        // In place of the attribution and the feedback, over the translation it replaces.
+        expect(progress(wrapper)).toHaveTextContent('Translation in progress…')
+        expect(wrapper.getByTestId('article-translation-progress-stripe')).not.toHaveClass(
+          'translation-stripe-machine',
+        )
+        expect(wrapper.getByTestId('article-translation-status')).toHaveTextContent(
+          'Translation in progress…',
+        )
+        expect(wrapper.queryByTestId('article-translation-attribution')).not.toBeInTheDocument()
+        expect(wrapper.queryByTestId('article-translation-feedback')).not.toBeInTheDocument()
+        expect(wrapper.getByText('Hallo')).toBeInTheDocument()
+
+        state.value = { ...translated, content: 'Hallo!' }
+        await nextTick()
+
+        expect(progress(wrapper)).not.toBeInTheDocument()
+        expect(wrapper.getByTestId('article-translation-attribution')).toBeInTheDocument()
+        expect(wrapper.getByTestId('article-translation-feedback')).toBeInTheDocument()
+      })
+    })
+
+    // The original stays in place: no skeleton, no overlay.
     it('keeps the original body while translating', async () => {
       mockTranslation({ status: 'pending' })
 
@@ -385,6 +527,88 @@ describe('ArticleBubbleBody', () => {
       expect(wrapper.queryByTestId('article-translation-attribution')).not.toBeInTheDocument()
     })
 
+    describe('when the translation failed', () => {
+      it('names the failure inline, without the reason the server gave', async () => {
+        mockTranslation({ status: 'error', error: 'Provider down' })
+
+        const wrapper = renderBody(
+          createDummyArticle({ bodyWithUrls: 'Hello', contentType: 'text/plain' }),
+          false,
+        )
+
+        const error = await wrapper.findByTestId('article-translation-error')
+        expect(error).toHaveAttribute('role', 'alert')
+        expect(error).toHaveTextContent(
+          'Failed to translate article content. Please contact your administrator.',
+        )
+        expect(wrapper.queryByText('Provider down')).not.toBeInTheDocument()
+        expect(wrapper.getByTestId('article-body-toolbar')).toContainElement(error)
+        expect(wrapper.getByText('Hello')).toBeInTheDocument()
+      })
+
+      it.each([NO_TARGET_LOCALE_ERROR, NO_RESULT_ERROR])(
+        'names the reason the client found itself: %s',
+        async (reason) => {
+          mockTranslation({ status: 'error', error: reason })
+
+          const wrapper = renderBody(
+            createDummyArticle({ bodyWithUrls: 'Hello', contentType: 'text/plain' }),
+            false,
+          )
+
+          const error = await wrapper.findByTestId('article-translation-error')
+          expect(error).toHaveTextContent(`${reason} Please contact your administrator.`)
+          expect(error).not.toHaveTextContent('Failed to translate article content.')
+        },
+      )
+
+      it('asks for the translation again to recover', async () => {
+        mockTranslation({ status: 'error', error: 'Provider down' })
+
+        const wrapper = renderBody(
+          createDummyArticle({ bodyWithUrls: 'Hello', contentType: 'text/plain' }),
+          false,
+        )
+
+        const feedback = await wrapper.findByTestId('article-translation-feedback')
+        // Nothing to rate: only the way to recover.
+        expect(
+          within(feedback).queryByRole('button', { name: 'Positive feedback' }),
+        ).not.toBeInTheDocument()
+
+        await wrapper.events.click(within(feedback).getByRole('button', { name: 'Regenerate' }))
+
+        expect(articleTranslation.showTranslation).toHaveBeenCalledTimes(1)
+        expect(articleTranslation.regenerateTranslation).not.toHaveBeenCalled()
+      })
+
+      it('gives way to the progress of the next attempt', async () => {
+        vi.useFakeTimers()
+
+        try {
+          const translation = ref<ArticleTranslation | undefined>({
+            status: 'error',
+            error: 'Provider down',
+          })
+          articleTranslation.translationFor = () => translation.value
+
+          const wrapper = renderBody(
+            createDummyArticle({ bodyWithUrls: 'Hello', contentType: 'text/plain' }),
+            false,
+          )
+
+          translation.value = { status: 'pending', backend: 'ai' }
+          await nextTick()
+          expect(wrapper.queryByTestId('article-translation-error')).not.toBeInTheDocument()
+
+          await vi.advanceTimersByTimeAsync(500)
+          expect(wrapper.getByTestId('article-translation-progress')).toBeInTheDocument()
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+    })
+
     it('keeps the original when the translation failed', async () => {
       const translation = ref<ArticleTranslation | undefined>({ status: 'pending' })
       articleTranslation.translationFor = () => translation.value
@@ -403,6 +627,38 @@ describe('ArticleBubbleBody', () => {
       expect(wrapper.queryByTestId('article-translation-attribution')).not.toBeInTheDocument()
     })
 
+    describe('skipped by the whole-ticket translation', () => {
+      it('explains an article left in its original by the agent preferences', () => {
+        mockTranslation({
+          status: 'done',
+          translated: false,
+          skipReason: EnumTicketArticleTranslationSkipReason.ExcludedLanguage,
+        })
+
+        const article = createDummyArticle({ bodyWithUrls: 'Hello', contentType: 'text/plain' })
+
+        const wrapper = renderBody(article, false)
+
+        expect(wrapper.getByText('Hello')).toBeInTheDocument()
+        expect(wrapper.getByTestId('article-translation-skipped')).toHaveTextContent(
+          'Not translated due to your preferences.',
+        )
+        expect(wrapper.queryByTestId('article-translation-attribution')).not.toBeInTheDocument()
+      })
+
+      it('explains nothing for an article already in the target language', () => {
+        mockTranslation({ status: 'done', translated: false, skipReason: null })
+
+        const wrapper = renderBody(
+          createDummyArticle({ bodyWithUrls: 'Hello', contentType: 'text/plain' }),
+          false,
+        )
+
+        expect(wrapper.getByText('Hello')).toBeInTheDocument()
+        expect(wrapper.queryByTestId('article-translation-skipped')).not.toBeInTheDocument()
+      })
+    })
+
     it('shows the original when the original is asked for', () => {
       mockTranslation(undefined)
 
@@ -416,7 +672,7 @@ describe('ArticleBubbleBody', () => {
 
     // Highlights are offsets into the original text; measured in a translation they would land
     // anywhere in the original, and replace what was highlighted there.
-    it('does not save highlights while the translation is shown', async () => {
+    it('warns instead of saving a highlight while the translation is shown', async () => {
       const translation = ref<ArticleTranslation | undefined>({
         status: 'done',
         content: '<p>Hallo Welt</p>',
@@ -457,6 +713,13 @@ describe('ArticleBubbleBody', () => {
       await waitForNextTick(true)
 
       expect(getGraphQLMockCalls(TicketArticleHighlightedTextUpsertDocument)).toHaveLength(0)
+
+      const { notifications } = useNotifications()
+
+      expect(notifications.value.at(-1)).toMatchObject({
+        type: 'warn',
+        message: 'Switch back to the original article to use highlighting.',
+      })
 
       // The same gesture on the original is saved, so the guard is what kept the translation out.
       translation.value = undefined
@@ -590,6 +853,206 @@ describe('ArticleBubbleBody', () => {
       await waitFor(() =>
         expect(wrapper.getAllByRole('button', { name: 'See more' })).toHaveLength(2),
       )
+    })
+
+    // A rating attaches to the analytics run behind the translation, whichever service produced it;
+    // a translation stored before runs were recorded leaves nothing to attach it to.
+    describe('feedback', () => {
+      const runId = convertToGraphQLId('AIAnalyticsRun', 1)
+
+      const rateable = (
+        userHasProvidedFeedback = false,
+        backend = 'ai',
+        regenerating = false,
+      ): ArticleTranslation => ({
+        status: 'done',
+        content: 'Hallo',
+        backend,
+        translated: true,
+        analytics: { run: { id: runId }, usage: { userHasProvidedFeedback } },
+        regenerating,
+      })
+
+      const translatedArticle = () =>
+        createDummyArticle({ bodyWithUrls: 'Hello', contentType: 'text/plain' })
+
+      // Like the composable: the rating lands on the stored translation, and showing the original
+      // only hides that entry.
+      const mockRateableTranslation = () => {
+        const rated = ref(false)
+        const shown = ref(true)
+
+        articleTranslation.translationFor = () => (shown.value ? rateable(rated.value) : undefined)
+        articleTranslation.markTranslationRated = vi.fn(() => {
+          rated.value = true
+        })
+
+        return shown
+      }
+
+      it('offers a rating for a translation that carries a run', async () => {
+        mockTranslation(rateable())
+
+        const wrapper = renderBody(translatedArticle(), false)
+
+        expect(await wrapper.findByLabelText('Positive feedback')).toBeInTheDocument()
+        expect(wrapper.getByLabelText('Negative feedback')).toBeInTheDocument()
+      })
+
+      it('offers a rating for a machine translation that carries a run, without the AI styling', async () => {
+        mockTranslation(rateable(false, 'deepl'))
+
+        const wrapper = renderBody(translatedArticle(), false)
+
+        expect(await wrapper.findByLabelText('Positive feedback')).toBeInTheDocument()
+        expect(wrapper.getByLabelText('Negative feedback')).toBeInTheDocument()
+        expect(wrapper.getByLabelText('Regenerate')).not.toHaveClass('ai-stripe')
+      })
+
+      it('shows the AI styling on the regeneration of an AI translation', async () => {
+        mockTranslation(rateable())
+
+        const wrapper = renderBody(translatedArticle(), false)
+
+        expect(await wrapper.findByLabelText('Regenerate')).toHaveClass('ai-stripe')
+      })
+
+      it('offers no rating for a translation without a run', async () => {
+        mockTranslation({
+          status: 'done',
+          content: 'Hallo',
+          backend: 'libretranslate',
+          translated: true,
+        })
+
+        const wrapper = renderBody(translatedArticle(), false)
+
+        expect(await wrapper.findByText('Hallo')).toBeInTheDocument()
+        expect(wrapper.queryByLabelText('Positive feedback')).not.toBeInTheDocument()
+      })
+
+      it('offers no rating while the original is shown', async () => {
+        mockTranslation(undefined)
+
+        const wrapper = renderBody(translatedArticle(), false)
+
+        expect(await wrapper.findByText('Hello')).toBeInTheDocument()
+        expect(wrapper.queryByLabelText('Positive feedback')).not.toBeInTheDocument()
+      })
+
+      it('spans the toolbar only while the comment field is open', async () => {
+        mockRateableTranslation()
+
+        const wrapper = renderBody(translatedArticle(), false)
+
+        const feedback = await wrapper.findByTestId('article-translation-feedback')
+        expect(feedback).not.toHaveClass('w-full')
+
+        await wrapper.events.click(wrapper.getByLabelText('Negative feedback'))
+
+        await waitFor(() => expect(feedback).toHaveClass('w-full'))
+
+        await wrapper.events.click(wrapper.getByRole('button', { name: 'No comment' }))
+
+        await waitFor(() => expect(feedback).not.toHaveClass('w-full'))
+      })
+
+      it('regenerates the translation on request', async () => {
+        mockTranslation(rateable())
+
+        const article = translatedArticle()
+        const wrapper = renderBody(article, false)
+
+        await wrapper.events.click(await wrapper.findByLabelText('Regenerate'))
+
+        expect(articleTranslation.regenerateTranslation).toHaveBeenCalledWith(article.id)
+      })
+
+      it('keeps the translation and refuses another regeneration while one is on its way', async () => {
+        mockTranslation(rateable(false, 'ai', true))
+
+        const wrapper = renderBody(translatedArticle(), false)
+
+        const regenerate = await wrapper.findByLabelText('Regenerate')
+        expect(regenerate).toHaveAttribute('aria-disabled', 'true')
+        expect(regenerate).toHaveAttribute('aria-busy', 'true')
+        expect(wrapper.getByTestId('article-translation-attribution')).toBeInTheDocument()
+      })
+
+      it('offers no regeneration for a translation without a run', async () => {
+        mockTranslation({
+          status: 'done',
+          content: 'Hallo',
+          backend: 'libretranslate',
+          translated: true,
+        })
+
+        const wrapper = renderBody(translatedArticle(), false)
+
+        expect(await wrapper.findByText('Hallo')).toBeInTheDocument()
+        expect(wrapper.queryByLabelText('Regenerate')).not.toBeInTheDocument()
+      })
+
+      // One control per article: recording every displayed translation on render would mean one
+      // mutation per translated article of the ticket.
+      it('records nothing before the agent rates', async () => {
+        mockTranslation(rateable())
+
+        const wrapper = renderBody(translatedArticle(), false)
+
+        expect(await wrapper.findByLabelText('Positive feedback')).toBeInTheDocument()
+        await waitForNextTick(true)
+
+        expect(getGraphQLMockCalls(AiAnalyticsUsageDocument)).toHaveLength(0)
+      })
+
+      it('records the rating against the run and stops asking', async () => {
+        mockRateableTranslation()
+
+        const article = translatedArticle()
+        const wrapper = renderBody(article, false)
+
+        await wrapper.events.click(await wrapper.findByLabelText('Positive feedback'))
+
+        const calls = await waitForAiAnalyticsUsageMutationCalls()
+        expect(calls.at(-1)?.variables).toEqual({
+          aiAnalyticsRunId: runId,
+          input: { rating: true },
+        })
+
+        expect(articleTranslation.markTranslationRated).toHaveBeenCalledWith(article.id)
+
+        expect(wrapper.queryByLabelText('Positive feedback')).not.toBeInTheDocument()
+      })
+
+      // The control unmounts with the translation, so a rating kept on it alone would be lost.
+      it('offers no rating again after the original was shown in between', async () => {
+        const shown = mockRateableTranslation()
+
+        const wrapper = renderBody(translatedArticle(), false)
+
+        await wrapper.events.click(await wrapper.findByLabelText('Positive feedback'))
+        await waitForAiAnalyticsUsageMutationCalls()
+
+        shown.value = false
+        await waitForNextTick(true)
+
+        shown.value = true
+        await waitForNextTick(true)
+
+        expect(await wrapper.findByText('Hallo')).toBeInTheDocument()
+        expect(wrapper.queryByLabelText('Positive feedback')).not.toBeInTheDocument()
+      })
+
+      // A rating is final, so a translation rated in an earlier visit offers no control again.
+      it('offers no rating for a translation the agent already rated', async () => {
+        mockTranslation(rateable(true))
+
+        const wrapper = renderBody(translatedArticle(), false)
+
+        expect(await wrapper.findByText('Hallo')).toBeInTheDocument()
+        expect(wrapper.queryByLabelText('Positive feedback')).not.toBeInTheDocument()
+      })
     })
   })
 })

@@ -17,7 +17,8 @@ RSpec.shared_examples 'mobile app: create article' do |type_label, internal: fal
     visit "/tickets/#{ticket.id}"
     find_button('Add reply').click
 
-    wait_for_test_flag('ticket-article-reply.opened')
+    # Edits typed before the opened reply has settled do not count as changes, so "Done" stays disabled.
+    wait_for_test_flag('ticket-article-reply.settled')
   end
 
   def save_article
@@ -74,8 +75,8 @@ RSpec.shared_examples 'mobile app: create article' do |type_label, internal: fal
       if attachments
         find_field('attachments', visible: :all).attach_file('spec/fixtures/files/image/small.png')
 
-        # need to wait until the file is uploaded
-        expect(page).to have_css('[aria-label="small.png"]', wait: 60)
+        # The bare file name labels only the upload placeholder, the download label the uploaded file.
+        expect(page).to have_css('[aria-label="Download small.png"]', wait: 60)
 
       else
         expect(page).to have_no_field('attachments', visible: :all)

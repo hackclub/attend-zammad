@@ -154,6 +154,24 @@ RSpec.describe 'Knowledge Base Locale Answer Edit', type: :system do
       iframe = find('iframe')
       expect(iframe['src']).to start_with('https://www.youtube.com/embed/')
     end
+
+    context 'with self-hosted video content' do
+      it 'loads stored video from a whitelisted media server' do
+        Setting.set('kb_self_hosted_video_servers', [{ 'host' => 'video.example.com', 'name' => 'Example' }])
+
+        visit "#knowledge_base/#{knowledge_base.id}/locale/#{primary_locale.system_locale.locale}/answer/#{published_answer_with_self_hosted_video.id}"
+
+        iframe = find('iframe')
+        expect(iframe['src']).to eq('https://video.example.com/videos/embed/uuid-1')
+      end
+
+      it 'renders no embed when the media server is not whitelisted' do
+        visit "#knowledge_base/#{knowledge_base.id}/locale/#{primary_locale.system_locale.locale}/answer/#{published_answer_with_self_hosted_video.id}"
+
+        expect(page).to have_css('.js-answer-title', text: published_answer_with_self_hosted_video.translations.first.title)
+        expect(page).to have_no_css('iframe')
+      end
+    end
   end
 
   context 'tags' do
@@ -194,8 +212,7 @@ RSpec.describe 'Knowledge Base Locale Answer Edit', type: :system do
 
     it 'deletes a tag' do
       within :active_content do
-        find('.list-item', text: published_answer_tag_name)
-          .find('.js-delete').click
+        within('.list-item', text: published_answer_tag_name) { find('.js-delete').click }
 
         expect(page).to have_no_link(published_answer_tag_name, href: false, class: ['js-tag'])
         wait.until_exists { published_answer_with_tag.reload.tag_list.exclude? published_answer_tag_name }
@@ -268,6 +285,7 @@ RSpec.describe 'Knowledge Base Locale Answer Edit', type: :system do
   context 'deleted by another user' do
     before do
       visit "#knowledge_base/#{knowledge_base.id}/locale/#{primary_locale.system_locale.locale}/answer/#{published_answer.id}/edit"
+      wait_for_authenticated_session
     end
 
     it 'shows not available', performs_jobs: true do
@@ -287,9 +305,8 @@ RSpec.describe 'Knowledge Base Locale Answer Edit', type: :system do
 
   context 'updated by another user' do
     before do
-      ensure_websocket do
-        visit "#knowledge_base/#{knowledge_base.id}/locale/#{primary_locale.system_locale.locale}/answer/#{published_answer.id}/edit"
-      end
+      visit "#knowledge_base/#{knowledge_base.id}/locale/#{primary_locale.system_locale.locale}/answer/#{published_answer.id}/edit"
+      wait_for_authenticated_session
 
       travel 1.minute
     end

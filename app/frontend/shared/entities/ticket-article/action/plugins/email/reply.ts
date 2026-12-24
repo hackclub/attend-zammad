@@ -1,9 +1,12 @@
 // Copyright (C) 2012-2026 Zammad Foundation, https://zammad-foundation.org/
 
-import { uniq } from 'lodash-es'
+import { effectScope } from 'vue'
 
+import { claimInlineImages } from '#shared/components/Form/fields/FieldEditor/features/image-handler/inlineImageUploads.ts'
 import type { TicketById, TicketArticle } from '#shared/entities/ticket/types.ts'
+import { useTicketArticleQuotedHeaderLazyQuery } from '#shared/entities/ticket-article/graphql/queries/ticketArticleQuotedHeader.api.ts'
 import { EnumTicketArticleSenderName, type AddressesField } from '#shared/graphql/types.ts'
+import { QueryHandler } from '#shared/server/apollo/handler/index.ts'
 import type { ConfigList } from '#shared/types/store.ts'
 
 import { getArticleSelection, getReplyQuoteHeader } from './selection.ts'
@@ -59,22 +62,23 @@ const areAddressesSystem = (address?: Maybe<AddressesField>) => {
   return address.parsed.some((address) => address.isSystemAddress)
 }
 
+// see https://github.com/zammad/zammad/issues/2154
+const unquoteAddress = (email: string) => email.replace(/'(\S+@\S+\.\S+)'/, '$1')
+
 const prepareEmails = (emailsSeen: Set<string>, emails: string[], newEmail?: string[]) => {
-  const filteredEmails = emails
-    .map((email) => email.toLowerCase())
-    .filter((email) => {
-      if (!email || emailsSeen.has(email)) return false
-      return true
-    })
+  // Compared in lowercase, returned as written: the local part may be case-sensitive.
+  const filteredEmails = emails.map(unquoteAddress).filter((email) => {
+    const key = email.toLowerCase()
+    if (!email || emailsSeen.has(key)) return false
+    emailsSeen.add(key)
+    return true
+  })
 
   if (newEmail) {
     filteredEmails.push(...newEmail)
   }
 
-  filteredEmails.forEach((email) => emailsSeen.add(email))
-
-  // see https://github.com/zammad/zammad/issues/2154
-  return uniq(filteredEmails).map((a) => a.replace(/'(\S+@\S+\.\S+)'/, '$1'))
+  return filteredEmails
 }
 
 const prepareAllEmails = (
@@ -115,8 +119,9 @@ const getRecipientArticle = (ticket: TicketById, article: TicketArticle, all = f
     !recipientIsSystem &&
     sender === EnumTicketArticleSenderName.Agent &&
     senderEmail &&
-    article.from?.parsed?.some((address) =>
-      address.emailAddress?.toLowerCase().includes(senderEmail),
+    article.from?.parsed?.some(
+      (address) =>
+        unquoteAddress(address.emailAddress ?? '').toLowerCase() === senderEmail.toLowerCase(),
     )
 
   if (senderIsSystem) {
@@ -148,7 +153,30 @@ const getRecipientArticle = (ticket: TicketById, article: TicketArticle, all = f
   return newArticle
 }
 
-export const replyToEmail = (
+// The citation name follows the configured email sender format and is computed
+//   server side, shared with the forwarded quote header. On failure the plain
+//   author name serves as fallback. Always asks the server: the header follows
+//   settings and user data that change without invalidating a cached result.
+//   Runs outside any component, so the query gets a scope of its own.
+const fetchQuotableAuthorName = async (article: TicketArticle) => {
+  const variables = { articleId: article.id }
+  const scope = effectScope(true)
+  const quotedHeaderQuery = scope.run(
+    () =>
+      new QueryHandler(
+        useTicketArticleQuotedHeaderLazyQuery({ variables, fetchPolicy: 'no-cache' }),
+      ),
+  )!
+
+  try {
+    const { data } = await quotedHeaderQuery.query({ variables })
+    return data?.ticketArticleQuotedHeader?.authorName
+  } finally {
+    scope.stop()
+  }
+}
+
+export const replyToEmail = async (
   ticket: TicketById,
   article: TicketArticle,
   options: TicketArticlePerformOptions,
@@ -165,7 +193,12 @@ export const replyToEmail = (
   let { content: selection, full } = getArticleSelection(options.selection, article, config)
 
   if (selection) {
-    const header = getReplyQuoteHeader(config, article)
+    claimInlineImages(options.formId, selection)
+
+    const authorName = config.ui_ticket_zoom_article_email_full_quote_header
+      ? await fetchQuotableAuthorName(article)
+      : undefined
+    const header = getReplyQuoteHeader(config, article, authorName)
     // data-full will be removed by the backend, it's used only for siganture handling
     selection = `${full ? '' : '<p><br><br></p>'}<blockquote type="cite" ${
       full ? 'data-marker="signature-before"' : ''
@@ -176,7 +209,7 @@ export const replyToEmail = (
   const body =
     (selection || '') + (currentBody && selection ? `<p></p>${currentBody}` : currentBody)
 
-  options.openReplyForm({
+  await options.openReplyForm({
     ...newArticle,
     subtype: 'reply',
     body,

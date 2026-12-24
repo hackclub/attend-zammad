@@ -233,6 +233,10 @@ class ChannelEmailAccountOverview extends App.Controller
     id      = $(e.target).closest('.action').data('id')
     channel = App.Channel.find(id)
     slide   = 'js-outbound'
+
+    # The wizard sets up SMTP and Sendmail, so next to a provider sign-in the admin picks one of them first.
+    channel = undefined if channel.options.auth?.provider
+
     new ChannelEmailNotificationWizard(
       container:     @el.closest('.content')
       channel:       channel
@@ -611,7 +615,7 @@ class ChannelEmailAccountWizard extends App.ControllerWizardModal
         else
           @initializeInboundForm(params)
           @showSlide('js-inbound')
-          @showAlert('js-inbound', __('The server settings could not be automatically detected. Please configure them manually.'))
+          @showAlert('js-inbound', data.message_human || data.message || __('The server settings could not be automatically detected. Please configure them manually.'))
 
         @enable(e)
       error: =>
@@ -908,6 +912,12 @@ class ChannelEmailAccountWizard extends App.ControllerWizardModal
     @el.modal('hide')
 
 class ChannelEmailNotificationWizard extends App.ControllerWizardModal
+  @include App.EmailNotificationInternalOnly
+
+  # SMTP and Sendmail each keep their setup in a channel of their own while another delivery method is active.
+  @retainedChannels: ->
+    _.filter(App.Channel.all(), (channel) -> channel.area is 'Email::Notification' and !channel.options.auth?.provider)
+
   elements:
     '.modal-body': 'body'
   events:
@@ -915,25 +925,13 @@ class ChannelEmailNotificationWizard extends App.ControllerWizardModal
     'change [name="options::port"]':       'toggleSslVerifyVisibility'
     'change .js-outbound [name=adapter]':  'toggleOutboundAdapter'
     'submit .js-outbound':                 'probleOutbound'
+    'click  .js-internalOnlyConfirm':      'internalOnlyConfirm'
     'click  .js-close':                    'hide'
+    # Another server, port or account has to pass the usual check first.
+    'input  [name="options::host"], [name="options::port"], [name="options::user"], [name="options::password"]': 'internalOnlyReset'
 
   constructor: ->
     super
-
-    # store account settings
-    @account =
-      inbound:
-        adapter: undefined
-        options: undefined
-      outbound:
-        adapter: undefined
-        options: undefined
-      meta:     {}
-
-    if @channel
-      @account =
-        inbound: clone(@channel.options.inbound)
-        outbound: clone(@channel.options.outbound)
 
     @render()
     @toggleSslVerifyAlert(target: @el.find('[name="options::ssl_verify"]'))
@@ -960,41 +958,57 @@ class ChannelEmailNotificationWizard extends App.ControllerWizardModal
     super
 
     @html App.view('channel/email_notification_wizard')()
+    @internalOnlyRender()
     @showSlide('js-outbound')
 
     # outbound
+    adapters = @channelDriver.email.outbound
+
+    # An array keeps its order, an object would be sorted by label and move the placeholder between the adapters.
+    if !@channel
+      adapters = [{ value: '', name: __('Select notification channel…') }].concat(
+        _.sortBy(({ value: value, name: name } for value, name of adapters), 'name')
+      )
+
     configureAttributesOutbound = [
-      { name: 'adapter', display: __('Send Mails via'), tag: 'select', multiple: false, null: false, options: @channelDriver.email.outbound, translate: true },
+      { name: 'adapter', display: __('Send Mails via'), tag: 'select', multiple: false, null: false, options: adapters, translate: true },
     ]
-    new App.ControllerForm(
+    @adapterForm = new App.ControllerForm(
       el:    @$('.base-outbound-type')
       model:
         configure_attributes: configureAttributesOutbound
         className: ''
       params:
-        adapter: @account.outbound.adapter
+        adapter: @channel?.options.outbound.adapter
     )
     @toggleOutboundAdapter()
 
-  toggleOutboundAdapter: =>
+  retainedOutbound: (adapter) ->
+    channel = _.find(@constructor.retainedChannels(), (channel) -> channel.options.outbound.adapter is adapter)
+
+    if channel then clone(channel.options.outbound) else {}
+
+  toggleOutboundAdapter: (e, params) =>
+    @internalOnlyReset() if e
 
     # show used backend
     @el.find('.base-outbound-settings').html('')
     adapter = @$('.js-outbound [name=adapter]').val()
+    params ?= @retainedOutbound(adapter)
     if adapter is 'smtp'
-      configureAttributesOutbound = [
+      configureAttributesOutbound = @internalOnlyAttributes([
         { name: 'options::host',       display: __('Host'),     tag: 'input', type: 'text',     limit: 120, null: false, autocapitalize: false, autofocus: true },
         { name: 'options::user',       display: __('User'),     tag: 'input', type: 'text',     limit: 120, null: true, autocapitalize: false, autocomplete: 'off' },
         { name: 'options::password',   display: __('Password'), tag: 'input', type: 'password', limit: 120, null: true, autocapitalize: false, autocomplete: 'new-password', single: true },
         { name: 'options::port',       display: __('Port'),     tag: 'input', type: 'text',     limit: 6,   null: true, autocapitalize: false, item_class: 'formGroup--halfSize' },
         { name: 'options::ssl_verify', display: __('SSL verification'), tag: 'boolean', default: true, null: true, translate: true, item_class: 'formGroup--halfSize' },
-      ]
+      ])
       @form = new App.ControllerForm(
         el:    @$('.base-outbound-settings')
         model:
           configure_attributes: configureAttributesOutbound
           className: ''
-        params: @account.outbound
+        params: params
       )
 
   toggleSslVerifyVisibility: (e) ->
@@ -1026,8 +1040,10 @@ class ChannelEmailNotificationWizard extends App.ControllerWizardModal
     # get params
     params = @formParam(e.target)
 
-    # let backend know about the channel
-    params.channel_id = @channel.id
+    errors = @adapterForm.validate(params)
+    if errors
+      @formValidate(form: e.target, errors: errors)
+      return
 
     sslVerifyField = $(e.target).closest('form').find('[name="options::ssl_verify"]')
 
@@ -1051,12 +1067,14 @@ class ChannelEmailNotificationWizard extends App.ControllerWizardModal
           @showSlide('js-outbound')
           @showAlert('js-outbound', data.message_human || data.message)
           @showInvalidField('js-outbound', data.invalid_field)
+          @internalOnlyResult(data)
         @enable(e)
       error: (xhr) =>
         data = JSON.parse(xhr.responseText)
         @showSlide('js-outbound')
         @showAlert('js-outbound', data.message_human || data.message || data.error)
         @showInvalidField('js-outbound', data.invalid_field)
+        @internalOnlyResult(data)
         @enable(e)
     )
 

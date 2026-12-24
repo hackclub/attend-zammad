@@ -77,6 +77,22 @@ class Selector::Sql < Selector::Base
     " #{final_tables.join(' ')}"
   end
 
+  # Whether an object can come back in several rows, valid after #get. A join that is not listed as joining
+  #   a single row counts as repeating, so that a new one is grouped until it is known to be safe.
+  def repeats_rows?
+    (final_tables - single_row_joins.values).any?
+  end
+
+  # The joins that find at most one row per object: its customer, organization, owner and state.
+  def single_row_joins
+    @single_row_joins ||= {
+      customer:     "INNER JOIN users customers ON #{target_table}.customer_id = customers.id",
+      organization: "LEFT JOIN organizations ON #{target_table}.organization_id = organizations.id",
+      owner:        'INNER JOIN users owners ON tickets.owner_id = owners.id',
+      ticket_state: 'INNER JOIN ticket_states ON tickets.state_id = ticket_states.id',
+    }.freeze
+  end
+
   def run(block, level)
     if block.key?(:conditions)
       run_block(block, level)
@@ -127,19 +143,19 @@ class Selector::Sql < Selector::Base
     if attribute_table && %w[execution_time ticket_owner ticket_customer].exclude?(attribute_table) && attribute_table != target_name && tables.exclude?(attribute_table) && !(attribute_table == 'ticket' && attribute_name != 'mention_user_ids') && !(attribute_table == 'ticket' && attribute_name == 'mention_user_ids' && block_condition[:pre_condition] == 'not_set') && !(attribute_table == 'article' && attribute_name == 'action')
       case attribute_table
       when 'customer'
-        tables         |= ["INNER JOIN users customers ON #{target_table}.customer_id = customers.id"]
+        tables         |= [single_row_joins[:customer]]
         sql_helper      = SqlHelper.new(object: User, table_name: 'customers')
       when 'organization'
-        tables         |= ["LEFT JOIN organizations ON #{target_table}.organization_id = organizations.id"]
+        tables         |= [single_row_joins[:organization]]
         sql_helper      = SqlHelper.new(object: Organization)
       when 'owner'
-        tables         |= ['INNER JOIN users owners ON tickets.owner_id = owners.id']
+        tables         |= [single_row_joins[:owner]]
         sql_helper      = SqlHelper.new(object: User, table_name: 'owners')
       when 'article'
         tables         |= ['INNER JOIN ticket_articles articles ON tickets.id = articles.ticket_id']
         sql_helper      = SqlHelper.new(object: Ticket::Article, table_name: 'articles')
       when 'ticket_state'
-        tables         |= ['INNER JOIN ticket_states ON tickets.state_id = ticket_states.id']
+        tables         |= [single_row_joins[:ticket_state]]
         sql_helper      = SqlHelper.new(object: Ticket::State)
       when 'content'
         tables         |= ['INNER JOIN knowledge_base_answer_translation_contents ON knowledge_base_answer_translations.content_id = knowledge_base_answer_translation_contents.id']
@@ -156,6 +172,7 @@ class Selector::Sql < Selector::Base
     validate_pre_condition_values! block_condition
 
     is_json_column = sql_helper.json_column?(attribute_name)
+    is_date_column = sql_helper.date_column?(attribute_name)
 
     # get attributes
     attribute = is_json_column ? sql_helper.json_db_column_with_key(attribute_name, 'value') : sql_helper.db_column(attribute_name)
@@ -340,6 +357,12 @@ class Selector::Sql < Selector::Base
                else
                  "users.id NOT IN (SELECT DISTINCT #{distinct_column} FROM tickets#{query_where})"
                end
+    elsif attribute_table == 'ticket' && attribute_name == 'checklist_existing'
+      query << if (block_condition[:operator] == 'is' && block_condition[:value].to_s == 'true') || (block_condition[:operator] == 'is not' && block_condition[:value].to_s != 'true')
+                 'EXISTS (SELECT 1 FROM checklist_items WHERE checklist_items.checklist_id = tickets.checklist_id)'
+               else
+                 'NOT EXISTS (SELECT 1 FROM checklist_items WHERE checklist_items.checklist_id = tickets.checklist_id)'
+               end
     elsif block_condition[:operator] == 'starts with'
       query << "#{attribute} ILIKE (?)"
       bind_params.push "#{SqlHelper.quote_like(block_condition[:value])}%"
@@ -389,14 +412,15 @@ class Selector::Sql < Selector::Base
 
       query << "(#{sub_query.join(' AND ')})" if sub_query.present?
     elsif block_condition[:operator] == 'is'
-      if block_condition[:pre_condition] == 'not_set'
+      case block_condition[:pre_condition]
+      when 'not_set'
         if attribute_name.match?(%r{^(created_by|updated_by|owner|customer|user)_id})
           query << "(#{attribute} IS NULL OR #{attribute} IN (?))"
           bind_params.push 1
         else
           query << "#{attribute} IS NULL"
         end
-      elsif block_condition[:pre_condition] == 'current_user.id'
+      when 'current_user.id'
         raise "Use current_user.id in block_condition, but no current_user is set #{block_condition.inspect}" if !current_user_id
 
         query << "#{attribute} IN (?)"
@@ -405,7 +429,7 @@ class Selector::Sql < Selector::Base
         else
           bind_params.push current_user_id
         end
-      elsif block_condition[:pre_condition] == 'current_user.organization_id'
+      when 'current_user.organization_id'
         raise "Use current_user.id in block_condition, but no current_user is set #{block_condition.inspect}" if !current_user_id
 
         query << "#{attribute} IN (?)"
@@ -435,21 +459,24 @@ class Selector::Sql < Selector::Base
         end
       end
     elsif block_condition[:operator] == 'is not'
-      if block_condition[:pre_condition] == 'not_set'
+      case block_condition[:pre_condition]
+      when 'not_set'
         if attribute_name.match?(%r{^(created_by|updated_by|owner|customer|user)_id})
           query << "(#{attribute} IS NOT NULL AND #{attribute} NOT IN (?))"
           bind_params.push 1
         else
           query << "#{attribute} IS NOT NULL"
         end
-      elsif block_condition[:pre_condition] == 'current_user.id'
-        query << "(#{attribute} IS NULL OR #{attribute} NOT IN (?))"
+      when 'current_user.id'
         if attribute_name == 'out_of_office_replacement_id'
-          bind_params.push User.find(current_user_id).out_of_office_agent_of.pluck(:id)
+          sub_query, sub_bind_params = out_of_office_replacement_is_not(attribute, User.find(current_user_id).out_of_office_agent_of.pluck(:id))
+          query << sub_query
+          bind_params.concat sub_bind_params
         else
+          query << "(#{attribute} IS NULL OR #{attribute} NOT IN (?))"
           bind_params.push current_user_id
         end
-      elsif block_condition[:pre_condition] == 'current_user.organization_id'
+      when 'current_user.organization_id'
         query << "(#{attribute} IS NULL OR #{attribute} NOT IN (?))"
         user = User.find_by(id: current_user_id)
         bind_params.push user.organization_id
@@ -462,8 +489,9 @@ class Selector::Sql < Selector::Base
             query << "#{attribute} NOT IN (?)"
             bind_params.push(Array.wrap(block_condition[:value]).map { |item| item[:value].to_s })
           elsif attribute_name == 'out_of_office_replacement_id'
-            bind_params.push User.find(block_condition[:value]).out_of_office_agent_of.pluck(:id)
-            query << "(#{attribute} IS NULL OR #{attribute} NOT IN (?))"
+            sub_query, sub_bind_params = out_of_office_replacement_is_not(attribute, User.where(id: Array.wrap(block_condition[:value])).map(&:out_of_office_agent_of).flatten.map(&:id))
+            query << sub_query
+            bind_params.concat sub_bind_params
           else
             block_condition[:value] = Array.wrap(block_condition[:value])
 
@@ -574,12 +602,17 @@ class Selector::Sql < Selector::Base
       end
     elsif block_condition[:operator] == 'today'
       Time.use_zone(Setting.get('timezone_default')) do
-        day_start = Time.zone.now.beginning_of_day.utc
-        day_end   = Time.zone.now.end_of_day.utc
+        if is_date_column
+          query << "#{attribute} = ?"
+          bind_params.push Time.zone.today
+        else
+          day_start = Time.zone.now.beginning_of_day.utc
+          day_end   = Time.zone.now.end_of_day.utc
 
-        query << "#{attribute} BETWEEN ? AND ?"
-        bind_params.push day_start
-        bind_params.push day_end
+          query << "#{attribute} BETWEEN ? AND ?"
+          bind_params.push day_start
+          bind_params.push day_end
+        end
       end
     elsif block_condition[:operator] == 'in range'
       if (!block_condition[:value].is_a?(Array) || block_condition[:value].size != 2) || (block_condition[:value][0].blank? && block_condition[:value][1].blank?)
@@ -603,30 +636,24 @@ class Selector::Sql < Selector::Base
       bind_params.push block_condition[:value]
     elsif block_condition[:operator] == 'within last (relative)'
       query << "#{attribute} BETWEEN ? AND ?"
-      time = range(block_condition).ago
-      bind_params.push time
-      bind_params.push Time.zone.now
+      bind_params.push relative_bound(is_date_column) { range(block_condition).ago }
+      bind_params.push relative_bound(is_date_column) { Time.zone.now }
     elsif block_condition[:operator] == 'within next (relative)'
       query << "#{attribute} BETWEEN ? AND ?"
-      time = range(block_condition).from_now
-      bind_params.push Time.zone.now
-      bind_params.push time
+      bind_params.push relative_bound(is_date_column) { Time.zone.now }
+      bind_params.push relative_bound(is_date_column) { range(block_condition).from_now }
     elsif block_condition[:operator] == 'before (relative)'
       query << "#{attribute} <= ?"
-      time = range(block_condition).ago
-      bind_params.push time
+      bind_params.push relative_bound(is_date_column) { range(block_condition).ago }
     elsif block_condition[:operator] == 'after (relative)'
       query << "#{attribute} >= ?"
-      time = range(block_condition).from_now
-      bind_params.push time
+      bind_params.push relative_bound(is_date_column) { range(block_condition).from_now }
     elsif block_condition[:operator] == 'till (relative)'
       query << "#{attribute} <= ?"
-      time = range(block_condition).from_now
-      bind_params.push time
+      bind_params.push relative_bound(is_date_column) { range(block_condition).from_now }
     elsif block_condition[:operator] == 'from (relative)'
       query << "#{attribute} >= ?"
-      time = range(block_condition).ago
-      bind_params.push time
+      bind_params.push relative_bound(is_date_column) { range(block_condition).ago }
     elsif ['is less than', 'is less than or equal to', 'is greater than', 'is greater than or equal to'].include?(block_condition[:operator])
       operator = OPERATOR_WORDING_TO_SYNTAX[block_condition[:operator]]
       query << "#{attribute} #{operator} ?"
@@ -644,10 +671,17 @@ class Selector::Sql < Selector::Base
     [query, bind_params, tables]
   end
 
-  def range(selector)
-    selector[:value].to_i.send(selector[:range].pluralize)
-  rescue
-    raise 'unknown selector'
+  # An empty list would end up as NOT IN (NULL), which matches no ticket at all (#6653).
+  def out_of_office_replacement_is_not(attribute, agent_ids)
+    return ['1 = 1', []] if agent_ids.blank?
+
+    ["(#{attribute} IS NULL OR #{attribute} NOT IN (?))", [agent_ids]]
+  end
+
+  def relative_bound(is_date_column, &)
+    return yield if !is_date_column
+
+    date_in_system_timezone(&)
   end
 
   def validate_block_operator!(condition)

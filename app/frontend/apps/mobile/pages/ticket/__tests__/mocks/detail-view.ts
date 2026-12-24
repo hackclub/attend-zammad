@@ -8,7 +8,7 @@ import { nullableMock, waitUntil } from '#tests/support/utils.ts'
 
 import { FormUpdaterDocument } from '#shared/components/Form/graphql/queries/formUpdater.api.ts'
 import { mockOnlineNotificationSeenGql } from '#shared/composables/__tests__/mocks/online-notification.ts'
-import { ObjectManagerFrontendAttributesDocument } from '#shared/entities/object-attributes/graphql/queries/objectManagerFrontendAttributes.api.ts'
+import { ObjectManagerFrontendAttributesDocument } from '#shared/entities/core/attributes/graphql/queries/objectManagerFrontendAttributes.api.ts'
 import { TicketArticlesDocument } from '#shared/entities/ticket/graphql/queries/ticket/articles.api.ts'
 import { TicketDocument } from '#shared/entities/ticket/graphql/queries/ticket.api.ts'
 import { TicketArticleUpdatesDocument } from '#shared/entities/ticket/graphql/subscriptions/ticketArticlesUpdates.api.ts'
@@ -170,10 +170,12 @@ export const defaultArticles = (): TicketArticlesQuery =>
             bodyRenderingError: false,
             sender: {
               __typename: 'TicketArticleSender',
+              id: convertToGraphQLId('TicketArticleSender', 'Customer'),
               name: EnumTicketArticleSenderName.Customer,
             },
             type: {
               __typename: 'TicketArticleType',
+              id: convertToGraphQLId('TicketArticleType', 'article'),
               name: 'article',
             },
             contentType: 'text/html',
@@ -226,10 +228,12 @@ export const defaultArticles = (): TicketArticlesQuery =>
             bodyRenderingError: false,
             sender: {
               __typename: 'TicketArticleSender',
+              id: convertToGraphQLId('TicketArticleSender', 'Agent'),
               name: EnumTicketArticleSenderName.Agent,
             },
             type: {
               __typename: 'TicketArticleType',
+              id: convertToGraphQLId('TicketArticleType', 'article'),
               name: 'article',
             },
             attachmentsWithoutInline: [],
@@ -264,10 +268,12 @@ export const defaultArticles = (): TicketArticlesQuery =>
             bodyRenderingError: false,
             sender: {
               __typename: 'TicketArticleSender',
+              id: convertToGraphQLId('TicketArticleSender', 'Agent'),
               name: EnumTicketArticleSenderName.Agent,
             },
             type: {
               __typename: 'TicketArticleType',
+              id: convertToGraphQLId('TicketArticleType', 'article'),
               name: 'article',
             },
             contentType: 'text/html',

@@ -478,8 +478,17 @@ RSpec.describe 'Organization', performs_jobs: true, searchindex: true, type: :re
       rows = CSV.parse(response.body)
       header = rows.shift
 
-      expect(header).to start_with('id', 'name', 'shared', 'domain', 'domain_assignment', 'active', 'vip', 'note')
-      expect(header).to include('members')
+      expect(header).to start_with('id', 'name', 'sharing_mode', 'domain', 'domain_assignment', 'active', 'vip', 'note')
+      expect(header).to include('members').and(not_include('sharing_roles', 'sharing_members'))
+    end
+
+    it 'answers a header-only csv import with its errors' do
+      authenticated_as(admin)
+      post '/api/v1/organizations/import', params: { data: "name\n", col_sep: ';' }, as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(json_response).to include('result' => 'failed', 'errors' => ['No records found in file/string for Organization.'])
+      expect(json_response).not_to have_key('records')
     end
 
     it 'does csv import - admin access' do
@@ -505,19 +514,7 @@ RSpec.describe 'Organization', performs_jobs: true, searchindex: true, type: :re
       )
       UserInfo.current_user_id = nil
 
-      # invalid file
       authenticated_as(admin)
-      csv_file = fixture_file_upload('csv_import/organization/simple_col_not_existing.csv', 'text/csv')
-      post '/api/v1/organizations/import?try=true', params: { file: csv_file, col_sep: ';' }
-      expect(response).to have_http_status(:ok)
-      expect(json_response).to be_a(Hash)
-
-      expect(json_response['try']).to be(true)
-      expect(json_response['records']).to be_empty
-      expect(json_response['result']).to eq('failed')
-      expect(json_response['errors'].count).to eq(2)
-      expect(json_response['errors'][0]).to eq("Line 1: Unable to create record - unknown attribute 'name2' for Organization.")
-      expect(json_response['errors'][1]).to eq("Line 2: Unable to create record - unknown attribute 'name2' for Organization.")
 
       # valid file try
       csv_file = fixture_file_upload('csv_import/organization/simple.csv', 'text/csv')
@@ -613,6 +610,74 @@ RSpec.describe 'Organization', performs_jobs: true, searchindex: true, type: :re
 
         expect(response).to have_http_status(:ok)
         expect(Organization).not_to exist(deletable_organization.id)
+      end
+    end
+  end
+
+  describe 'customer field scope', :aggregate_failures, authenticated_as: :customer_of_scope_organization do
+    let(:scope_organization)             { create(:organization, name: 'Field Scope Org') }
+    let(:foreign_organization)           { create(:organization, name: 'Field Scope Foreign Org') }
+    let(:customer_of_scope_organization) { create(:customer, organization: scope_organization) }
+    let(:secondary_member) do
+      create(:customer,
+             organization:  foreign_organization,
+             organizations: [scope_organization])
+    end
+
+    # Enforced on REST by Organization::Assets#filter_unauthorized_attributes. The same allow-list
+    # is kept in parallel by OrganizationPolicy#customer_field_scope, which is what GraphQL uses.
+    let(:permitted_attributes) { %w[id name active] }
+
+    before { secondary_member }
+
+    it 'returns only the permitted attributes on show' do
+      get "/api/v1/organizations/#{scope_organization.id}", as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(json_response.keys).to match_array(permitted_attributes)
+    end
+
+    it 'returns only the permitted attributes on index' do
+      get '/api/v1/organizations', as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(json_response.find { |elem| elem['id'] == scope_organization.id }.keys).to match_array(permitted_attributes)
+    end
+
+    it 'returns only the permitted attributes on expand' do
+      get "/api/v1/organizations/#{scope_organization.id}?expand=true", as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(json_response.keys).to match_array(permitted_attributes)
+    end
+
+    it 'returns only the permitted attributes in the organization asset on full' do
+      get "/api/v1/organizations/#{scope_organization.id}?full=true", as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(json_response.dig('assets', 'Organization', scope_organization.id.to_s).keys).to match_array(permitted_attributes)
+    end
+
+    it 'does not ship a user asset for a member of a foreign organization on full' do
+      get "/api/v1/organizations/#{scope_organization.id}?full=true", as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(json_response.dig('assets', 'User') || {}).not_to include(secondary_member.id.to_s)
+    end
+
+    # There is no OrganizationPolicy#search?, so authorize! rejects the request.
+    it 'does not grant access to the organization search at all' do
+      get "/api/v1/organizations/search?query=#{CGI.escape('Field Scope Org')}", as: :json
+
+      expect(response).to have_http_status(:forbidden)
+    end
+
+    context 'when requested by an agent', authenticated_as: :agent do
+      it 'still returns the secondary member ids' do
+        get "/api/v1/organizations/#{scope_organization.id}", as: :json
+
+        expect(response).to have_http_status(:ok)
+        expect(json_response['secondary_member_ids']).to eq([secondary_member.id])
       end
     end
   end

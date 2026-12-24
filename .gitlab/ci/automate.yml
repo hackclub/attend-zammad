@@ -3,14 +3,12 @@
   image:
     name: alpine/curl:latest
     entrypoint: ['']
-  cache: []
   rules:
     - !reference [.rule_fragments, main_repository_only]
     # Don't apply job filter here.
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /weblate-merge$/ && $CI_MERGE_REQUEST_SQUASH_ON_MERGE == "true"'
       when: on_success
     - when: never
-  before_script: []
   script:
     - echo "⚠️ Disabling squash option for this MR..."
     - |
@@ -65,23 +63,20 @@
 #   JOB_FILTER="dependency digest"  - required; selects this job and suppresses all others
 #
 # Required CI/CD variables:
-#   WEBHOOK_URL                     - incoming webhook of the target chat channel (masked)
+#   DEPENDENCY_DIGEST_WEBHOOK_URL   - incoming webhook of the target chat channel (masked)
 #
-# Required for the AI summary (without both, a mechanical digest is posted):
-#   LLM_API_URL                     - Ollama base URL
-#   LLM_MODEL                       - model family and size; the newest installed model
-#                                     of that family is picked automatically
+# For the AI summary (without URL or token, a mechanical digest with a footnote is posted and the job passes with warnings):
+#   LLM_API_URL                     - Zammad AI service base URL; must use https (plain http only for localhost, 127.0.0.1 and ::1)
+#   LLM_API_KEY                     - token (masked); without it, ZAMMAD_AI_TOKEN, the one the review app uses
 #
 # Optional CI/CD variables:
-#   LLM_MODEL_FALLBACKS             - comma-separated models to try if nothing of the family is installed
-#   LLM_MODEL_PATTERN               - regex overriding the derived family pattern
-#   LLM_API_KEY                     - bearer token, if the LLM endpoint is put behind auth
-#   LLM_NUM_CTX / LLM_TIMEOUT       - context window (default 65536) / request timeout in s (default 900)
+#   LLM_MODEL                       - models in order of preference, comma-separated; the first one the API offers is used
+#                                     (default: the newest offered model that is no embedding model)
+#   LLM_TIMEOUT                     - request timeout in s (default 900)
 #   GITHUB_TOKEN                    - raises the GitHub API rate limit for release note fetching
 #   GITLAB_API_TOKEN                - read_api token for the MR query (defaults to RENOVATE_TOKEN)
 'dependency digest':
   stage: automate
-  cache: []
   rules:
     - !reference [.rule_fragments, main_repository_only]
     - !reference [.rule_fragments, variable_filters_without_force]
@@ -91,7 +86,8 @@
     - when: never
   variables:
     GIT_DEPTH: '500'
-  # Exit code 2 means the digest was posted, but without the configured LLM (endpoint down, model missing) - show the job as "passed with warnings".
+  # Exit code 2 means the digest was posted, but degraded: without the AI summary (not configured, unreachable, no suitable model)
+  #   or with an incomplete advisory check (OSV.dev not reachable) - show the job as "passed with warnings". The job log names the reason.
   allow_failure:
     exit_codes: [2]
   # The script is stdlib-only, so no bundle_install - but Ruby comes from RVM
@@ -102,20 +98,52 @@
     - ruby .gitlab/dependency_digest.rb --since 7
   after_script: []
 
+# Puts the GitHub issues of merged MRs with the label "UAT" on a GitHub project board (UAT hand-over).
+#
+# Runs in every develop pipeline after a merge, without waiting for the other jobs. A failure
+#   does not fail the pipeline: the next merge, or the daily develop schedule that runs all
+#   jobs anyway, catches the missed issues up. To catch up by hand, start a pipeline on
+#   develop with JOB_FILTER="uat board"; it also starts the jobs that ignore JOB_FILTER
+#   (caches, assets, packager.io, supabase).
+#
+# CI/CD variables, protected so that only pipelines of protected branches see them - see
+#   .gitlab/uat_board.rb for the meaning of each:
+#   UAT_BOARD_GITHUB_TOKEN          - required, masked
+#   UAT_BOARD_ORG, UAT_BOARD_PROJECT_NUMBER - required
+#   UAT_BOARD_TARGET_BRANCH, UAT_BOARD_SINCE_DAYS - optional
+#   GITLAB_API_TOKEN                - optional read_api token for the MR query (defaults to RENOVATE_TOKEN)
+'uat board':
+  stage: automate
+  rules:
+    - !reference [.rule_fragments, main_repository_only]
+    - !reference [.rule_fragments, variable_filters_without_force]
+    - if: ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "schedule") && $CI_COMMIT_REF_NAME == "develop"
+      when: on_success
+    - if: $JOB_FILTER == $CI_JOB_NAME && $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_REF_NAME == "develop"
+      when: on_success
+    - when: never
+  needs: []
+  allow_failure: true
+  # The script is stdlib-only, so no bundle_install - but Ruby comes from RVM
+  #   in the default CI image and has to be put on PATH.
+  before_script:
+    - !reference [.scripts, source_rvm]
+  script:
+    - ruby .gitlab/uat_board.rb
+  after_script: []
+
 # Checks updatecli configuration and creates merge request if there are changes.
 'updatecli':
   stage: automate
   image:
     name: ghcr.io/updatecli/updatecli:latest
     entrypoint: ['']
-  cache: []
   rules:
     - !reference [.rule_fragments, main_repository_only]
     - !reference [.rule_fragments, variable_filters_without_force]
     - if: ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web") && $CI_COMMIT_REF_NAME == "develop"
       when: on_success
     - when: never
-  before_script: []
   script:
     - updatecli pipeline apply --config .dev/updatecli.yaml --values .dev/updatecli-values-enable-gitlab.yaml
   after_script: []

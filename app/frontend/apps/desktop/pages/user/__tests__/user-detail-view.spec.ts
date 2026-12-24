@@ -16,7 +16,8 @@ import { getTicketByCustomerUpdatesSubscriptionHandler } from '#desktop/entities
 
 const copyToClipboardMock = vi.fn()
 
-vi.mock('#shared/composables/useCopyToClipboard.ts', async () => ({
+vi.mock('#shared/composables/useCopyToClipboard.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#shared/composables/useCopyToClipboard.ts')>()),
   useCopyToClipboard: () => ({ copyToClipboard: copyToClipboardMock }),
 }))
 
@@ -189,6 +190,28 @@ describe('User Detail View', () => {
         expect(items).toHaveLength(2)
         expect(items[0]).toHaveTextContent('User')
         expect(within(items[1]).getByRole('heading')).toHaveAccessibleName('Nicole Braun')
+      })
+
+      it('copies the user name, then with the link via the period shortcut', async () => {
+        const view = await visitView('/users/2')
+
+        copyToClipboardMock.mockClear()
+
+        await view.events.keyboard('...')
+
+        expect(copyToClipboardMock).toHaveBeenCalledTimes(2)
+        expect(copyToClipboardMock).toHaveBeenNthCalledWith(1, 'Nicole Braun')
+        expect(copyToClipboardMock).toHaveBeenNthCalledWith(2, [
+          {
+            data: {
+              'text/html': '<a href="http://zammad.example.com/desktop/users/2">Nicole Braun</a>',
+              'text/plain': 'Nicole Braun\nhttp://zammad.example.com/desktop/users/2',
+            },
+            options: {
+              presentationStyle: 'unspecified',
+            },
+          },
+        ])
       })
 
       it('copies user name', async () => {
@@ -386,7 +409,7 @@ describe('User Detail View', () => {
       })
     })
 
-    describe('Object attributes', () => {
+    describe('Entity attributes', () => {
       it('displays user attributes', async () => {
         const view = await visitView('/users/2')
 

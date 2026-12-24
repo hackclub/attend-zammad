@@ -1,15 +1,16 @@
 # Copyright (C) 2012-2026 Zammad Foundation, https://zammad-foundation.org/
 
 class ExternalCredential::MicrosoftBase < ExternalCredential::Base::ChannelXoauth2
-  def self.provider_name
-    name.demodulize.underscore
-  end
-
   def self.error_missing_app_configuration
     raise NotImplementedError
   end
 
   def self.authorize_scope
+    raise NotImplementedError
+  end
+
+  # A notification channel only sends, so its sign-in does not ask for access to the mailbox.
+  def self.notification_scope
     raise NotImplementedError
   end
 
@@ -27,10 +28,13 @@ class ExternalCredential::MicrosoftBase < ExternalCredential::Base::ChannelXoaut
 
   def self.app_verify(params)
     request_account_to_link(params, false)
-    params
+
+    stored_credentials = ExternalCredential.find_by(name: provider_name)&.credentials.to_h
+    params.reverse_merge(stored_credentials.slice('client_tenant', 'multi_tenant_app'))
   end
 
   def self.request_account_to_link(credentials = {}, app_required = true)
+    credentials = credentials.dup
     external_credential = ExternalCredential.find_by(name: provider_name)
     raise Exceptions::UnprocessableContent, error_missing_app_configuration if !external_credential && app_required
 
@@ -60,7 +64,8 @@ class ExternalCredential::MicrosoftBase < ExternalCredential::Base::ChannelXoaut
     end
 
     state         = generate_state(credentials)
-    authorize_url = generate_authorize_url(credentials, state: state, code_challenge: code_challenge)
+    scope         = credentials[:notification] ? notification_scope : authorize_scope
+    authorize_url = generate_authorize_url(credentials, scope: scope, state: state, code_challenge: code_challenge)
 
     {
       authorize_url: authorize_url,
@@ -94,18 +99,29 @@ class ExternalCredential::MicrosoftBase < ExternalCredential::Base::ChannelXoaut
       account_data[:shared_mailbox] = params[:shared_mailbox]
     end
 
+    auth = response.merge(
+      {
+        provider:      provider_name,
+        type:          'XOAUTH2',
+        client_id:     external_credential.credentials[:client_id],
+        client_secret: external_credential.credentials[:client_secret],
+        client_tenant: external_credential.credentials[:client_tenant],
+      }.compact,
+    )
+
+    # A sign-in of its own: it never reads or changes an email account channel.
+    if params[:notification]
+      return Service::System::ConnectEmailNotificationProvider.execute(
+        provider: provider_name,
+        outbound: channel_options_outbound(user_data, account_data),
+        auth:,
+      )
+    end
+
     channel_options = {
       inbound:  channel_options_inbound(user_data, account_data),
       outbound: channel_options_outbound(user_data, account_data),
-      auth:     response.merge(
-        {
-          provider:      provider_name,
-          type:          'XOAUTH2',
-          client_id:     external_credential.credentials[:client_id],
-          client_secret: external_credential.credentials[:client_secret],
-          client_tenant: external_credential.credentials[:client_tenant],
-        }.compact,
-      ),
+      auth:,
     }
 
     if params[:channel_id]
@@ -122,7 +138,11 @@ class ExternalCredential::MicrosoftBase < ExternalCredential::Base::ChannelXoaut
         return "#{Setting.get('http_type')}://#{Setting.get('fqdn')}/#channels/#{provider_name}/error/user_mismatch/channel/#{existing_channel.id}"
       end
 
-      channel_options[:inbound][:options][:shared_mailbox] = shared_mailbox if shared_mailbox.present?
+      if shared_mailbox.present?
+        channel_options[:inbound][:options][:shared_mailbox]  = shared_mailbox
+        channel_options[:outbound][:options][:shared_mailbox] = shared_mailbox
+      end
+
       channel_options[:inbound][:options][:folder]         = existing_channel.options[:inbound][:options][:folder]
       channel_options[:inbound][:options][:keep_on_server] = existing_channel.options[:inbound][:options][:keep_on_server]
 
@@ -206,33 +226,25 @@ class ExternalCredential::MicrosoftBase < ExternalCredential::Base::ChannelXoaut
 
     tenant = credentials[:client_tenant].presence || 'common'
 
-    uri = URI::HTTPS.build(
-      host:  'login.microsoftonline.com',
-      path:  "/#{tenant}/oauth2/v2.0/authorize",
-      query: params.to_query
-    )
+    endpoint = URI::HTTPS.build(host: 'login.microsoftonline.com', path: "/#{tenant}/oauth2/v2.0/authorize")
 
-    uri.to_s
+    # Sorted, as the URL has always been built.
+    UserAgent::OAuthClient.authorization_url(endpoint.to_s, params.sort.to_h)
   end
 
   def self.authorize_tokens(credentials, authorization_code, code_verifier: nil)
     uri    = authorize_tokens_uri(credentials[:client_tenant])
     params = authorize_tokens_params(credentials, authorization_code, code_verifier: code_verifier)
 
-    response = UserAgent.post(uri.to_s, params)
-    if response.code != 200 && response.body.blank?
-      raise "Request failed! (code: #{response.code})"
+    # The form as compacted, grant fields included: one that is nil is left out, not sent as a bare name.
+    tokens = UserAgent::OAuthClient.token_request(uri.to_s, params)
+
+    tokens.answer.symbolize_keys.merge(created_at: Time.zone.now)
+  rescue UserAgent::OAuthClient::Error => e
+    if (code = ExternalCredential::Base::OAuthFailure.error_code(e))
+      Rails.logger.error "Request failed! ERROR: #{code} (#{[ExternalCredential::Base::OAuthFailure.diagnostic(e), "params: #{params.except(:client_secret, :code, :code_verifier).to_json}"].compact.join(', ')})"
     end
-
-    result = JSON.parse(response.body)
-    if result['error'] && response.code != 200
-      Rails.logger.error "Request failed! ERROR: #{result['error']} (#{result['error_description']}, params: #{params.except(:client_secret, :code, :code_verifier).to_json})"
-      raise "Request failed! ERROR: #{result['error']} (#{result['error_description']})"
-    end
-
-    result[:created_at] = Time.zone.now
-
-    result.symbolize_keys
+    raise Exceptions::UnprocessableContent, ExternalCredential::Base::OAuthFailure.sign_in_message(e)
   end
 
   def self.authorize_tokens_params(credentials, authorization_code, code_verifier: nil)
@@ -257,22 +269,17 @@ class ExternalCredential::MicrosoftBase < ExternalCredential::Base::ChannelXoaut
     return token if token[:created_at] >= 50.minutes.ago
 
     params = refresh_token_params(token)
-    uri    = refresh_token_uri(token)
+    # As in .authorize_tokens.
+    tokens = UserAgent::OAuthClient.token_request(refresh_token_uri(token).to_s, params)
 
-    response = UserAgent.post(uri.to_s, params)
-    if response.code != 200 && response.body.blank?
-      raise "Request failed! (code: #{response.code})"
-    end
-
-    result = JSON.parse(response.body)
-    if result['error'] && response.code != 200
-      Rails.logger.error "Request failed! ERROR: #{result['error']} (#{result['error_description']}, params: #{params.except(:client_secret, :refresh_token).to_json})"
-      raise "Request failed! ERROR: #{result['error']} (#{result['error_description']})"
-    end
-
-    token.merge(result.symbolize_keys).merge(
+    token.merge(tokens.renewal.symbolize_keys).merge(
       created_at: Time.zone.now,
     )
+  rescue UserAgent::OAuthClient::Error => e
+    if (code = ExternalCredential::Base::OAuthFailure.error_code(e))
+      Rails.logger.error "Request failed! ERROR: #{code} (#{[ExternalCredential::Base::OAuthFailure.diagnostic(e), "params: #{params.except(:client_secret, :refresh_token).to_json}"].compact.join(', ')})"
+    end
+    raise ExternalCredential::Base::OAuthFailure.message(e)
   end
 
   def self.refresh_token_params(credentials)
@@ -305,7 +312,7 @@ class ExternalCredential::MicrosoftBase < ExternalCredential::Base::ChannelXoaut
     split = id_token.split('.')[1]
     return if split.blank?
 
-    JSON.parse(Base64.decode64(split)).symbolize_keys
+    JSON.parse(Base64.urlsafe_decode64(split)).symbolize_keys
   end
 
   # The credential uses Zammad's shared multi-tenant Microsoft app registration
@@ -317,11 +324,11 @@ class ExternalCredential::MicrosoftBase < ExternalCredential::Base::ChannelXoaut
   end
 
   def self.generate_code_verifier
-    SecureRandom.urlsafe_base64(64)
+    UserAgent::OAuthClient.pkce.code_verifier
   end
 
   def self.code_challenge_for(verifier)
-    Base64.urlsafe_encode64(Digest::SHA256.digest(verifier), padding: false)
+    UserAgent::OAuthClient.code_challenge(verifier)
   end
 
   def self.redirect_uri(_credentials)

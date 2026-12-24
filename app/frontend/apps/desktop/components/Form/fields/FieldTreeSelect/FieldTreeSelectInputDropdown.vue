@@ -2,13 +2,9 @@
 
 <script setup lang="ts">
 import { type UseElementBoundingReturn, onClickOutside, onKeyDown, useVModel } from '@vueuse/core'
-import { escape } from 'lodash-es'
 import { useTemplateRef, onUnmounted, computed, nextTick, ref, toRef } from 'vue'
 
-import type {
-  FlatSelectOption,
-  MatchedFlatSelectOption,
-} from '#shared/components/Form/fields/FieldTreeSelect/types.ts'
+import type { FlatSelectOption } from '#shared/components/Form/fields/FieldTreeSelect/types.ts'
 import { useFocusWhenTyping } from '#shared/composables/useFocusWhenTyping.ts'
 import { useOnEmitter } from '#shared/composables/useOnEmitter.ts'
 import { useTrapTab } from '#shared/composables/useTrapTab.ts'
@@ -18,6 +14,7 @@ import { useLocaleStore } from '#shared/stores/locale.ts'
 import stopEvent from '#shared/utils/events.ts'
 import testFlags from '#shared/utils/testFlags.ts'
 
+import { useAcceptSelection } from '#desktop/components/CommonSelect/useAcceptSelection.ts'
 import { useCommonSelect } from '#desktop/components/CommonSelect/useCommonSelect.ts'
 import { useTransitionCollapse } from '#desktop/composables/useTransitionCollapse.ts'
 import { useTransitionConfig } from '#desktop/composables/useTransitionConfig.ts'
@@ -79,7 +76,7 @@ let inputElementBounds: UseElementBoundingReturn
 let windowHeight: Ref<number>
 
 const hasDirectionUp = computed(() => {
-  if (!inputElementBounds || !windowHeight) return false
+  if (!inputElementBounds) return false
   return inputElementBounds.y.value > windowHeight.value / 2
 })
 
@@ -339,55 +336,31 @@ const getCurrentIndex = (option: FlatSelectOption) => {
   return props.flatOptions.findIndex((o) => o.value === option.value)
 }
 
-const highlightedOptions = computed(() =>
-  props.options.map((option) => {
-    let parentPaths: string[] = []
+// Labels of the option's ancestors, shown as a path prefix while filtering across all levels.
+//   The item component renders each of them as a separate text node.
+const getParentLabels = (option: FlatSelectOption) =>
+  (option.parents || []).map((parentValue) => {
+    const parentOption = props.optionValueLookup[parentValue as string | number]
 
-    if (option.parents) {
-      parentPaths = option.parents.map((parentValue) => {
-        const parentOption = props.optionValueLookup[parentValue as string | number]
-
-        return `${escape(parentOption.label || parentOption.value.toString())} \u203A `
-      })
-    }
-
-    let label = option.label || i18n.t('%s (unknown)', option.value.toString())
-
-    // Highlight the matched text within the option label by re-using passed regex match object.
-    //   This approach has several benefits:
-    //   - no repeated regex matching in order to identify matched text
-    //   - support for matched text with accents, in case the search keyword didn't contain them (and vice-versa)
-    if (option.match && option.match[0]) {
-      const labelBeforeMatch = label.slice(0, option.match.index)
-
-      // Do not use the matched text here, instead use part of the original label in the same length.
-      //   This is because the original match does not include accented characters.
-      const labelMatchedText = label.slice(
-        option.match.index,
-        option.match.index + option.match[0].length,
-      )
-
-      const labelAfterMatch = label.slice(option.match.index + option.match[0].length)
-
-      const highlightClasses = option.disabled
-        ? 'bg-blue-200 dark:bg-gray-300'
-        : 'bg-blue-600 dark:bg-blue-900 group-hover:bg-blue-800 group-hover:group-focus:bg-blue-600 group-hover:text-white group-focus:text-black group-hover:group-focus:text-black'
-
-      label = `${escape(labelBeforeMatch)}<span class="${highlightClasses}">${escape(labelMatchedText)}</span>${escape(labelAfterMatch)}`
-    }
-
-    return {
-      ...option,
-      matchedPath: parentPaths.join('') + label,
-    } as MatchedFlatSelectOption
-  }),
-)
+    return parentOption.label || parentOption.value.toString()
+  })
 
 const { transitions } = useTransitionConfig()
 const { collapseEnter, collapseAfterEnter, collapseLeave } = useTransitionCollapse()
 
+const { hasSelection, acceptSelectionAction } = useAcceptSelection(() => props.multiple, localValue)
+
+const selectAllLabel = computed(() =>
+  props.currentPath.length ? i18n.t('select visible options') : i18n.t('select all options'),
+)
+
 const hasTopElement = computed(
-  () => !!(props.currentPath.length || (props.multiple && hasMoreSelectableOptions)),
+  () =>
+    !!(
+      props.currentPath.length ||
+      hasSelection.value ||
+      (props.multiple && hasMoreSelectableOptions.value)
+    ),
 )
 </script>
 
@@ -425,7 +398,7 @@ const hasTopElement = computed(
             <div v-if="hasTopElement" class="flex w-full justify-between gap-2 px-2.5 py-1.5">
               <CommonLabel
                 v-if="currentPath.length"
-                class="text-blue-800! focus-visible-app-default hover:text-black! focus-visible:rounded-xs dark:hover:text-white!"
+                class="text-blue-800! focus-visible-app-default hover:text-contrast! focus-visible:rounded-xs"
                 :prefix-icon="locale.localeData?.dir === 'rtl' ? 'chevron-right' : 'chevron-left'"
                 :aria-label="$t('Back to previous page')"
                 size="small"
@@ -437,19 +410,37 @@ const hasTopElement = computed(
               >
                 {{ $t('Back') }}
               </CommonLabel>
-              <CommonLabel
-                v-if="multiple && hasMoreSelectableOptions"
-                class="ms-auto text-blue-800! focus-visible-app-default hover:text-black! focus-visible:rounded-xs dark:hover:text-white!"
-                prefix-icon="check-all"
-                size="small"
-                role="button"
-                tabindex="0"
-                @click.stop="selectAll(true)"
-                @keypress.enter.prevent.stop="selectAll()"
-                @keypress.space.prevent.stop="selectAll()"
-              >
-                {{ currentPath.length ? $t('select visible options') : $t('select all options') }}
-              </CommonLabel>
+              <!-- A narrow dropdown cuts the actions off rather than wrapping them; the tooltip has the rest. -->
+              <div class="ms-auto flex min-w-0 gap-2">
+                <CommonLabel
+                  v-if="hasSelection"
+                  v-tooltip="$t(acceptSelectionAction.label)"
+                  class="min-w-0 text-blue-800! focus-visible-app-default hover:text-contrast! focus-visible:rounded-xs"
+                  :prefix-icon="acceptSelectionAction.icon"
+                  size="small"
+                  role="button"
+                  tabindex="0"
+                  @click.stop="closeDropdown()"
+                  @keypress.enter.prevent.stop="closeDropdown()"
+                  @keypress.space.prevent.stop="closeDropdown()"
+                >
+                  <span class="truncate">{{ $t(acceptSelectionAction.label) }}</span>
+                </CommonLabel>
+                <CommonLabel
+                  v-if="multiple && hasMoreSelectableOptions"
+                  v-tooltip="selectAllLabel"
+                  class="min-w-0 text-blue-800! focus-visible-app-default hover:text-contrast! focus-visible:rounded-xs"
+                  prefix-icon="check-all"
+                  size="small"
+                  role="button"
+                  tabindex="0"
+                  @click.stop="selectAll(true)"
+                  @keypress.enter.prevent.stop="selectAll()"
+                  @keypress.space.prevent.stop="selectAll()"
+                >
+                  <span class="truncate">{{ selectAllLabel }}</span>
+                </CommonLabel>
+              </div>
             </div>
             <div
               :aria-label="$t('Select…')"
@@ -459,7 +450,7 @@ const hasTopElement = computed(
               class="w-full overflow-y-auto"
             >
               <FieldTreeSelectInputDropdownItem
-                v-for="(option, index) in filter ? highlightedOptions : currentOptions"
+                v-for="(option, index) in filter ? options : currentOptions"
                 :key="String(option.value)"
                 :class="{
                   'first:rounded-t-[7px]':
@@ -469,7 +460,7 @@ const hasTopElement = computed(
                   'last:rounded-b-[7px]': !hasDirectionUp,
                 }"
                 :index="index"
-                :total="filter ? highlightedOptions.length : currentOptions.length"
+                :total="filter ? options.length : currentOptions.length"
                 :has-top-button="hasTopElement"
                 :has-direction-up="hasDirectionUp"
                 :aria-setsize="flatOptions.length"
@@ -478,6 +469,7 @@ const hasTopElement = computed(
                 :multiple="multiple"
                 :filter="filter"
                 :option="option"
+                :parent-labels="filter ? getParentLabels(option) : undefined"
                 :no-label-translate="noOptionsLabelTranslation"
                 @select="select($event)"
                 @next="goToNextPage($event)"
@@ -491,7 +483,7 @@ const hasTopElement = computed(
                     label: __('No results found'),
                     value: '',
                     disabled: true,
-                  } as MatchedFlatSelectOption
+                  } as FlatSelectOption
                 "
                 no-selection-indicator
                 :index="0"

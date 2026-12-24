@@ -32,7 +32,7 @@ RSpec.describe Gql::Queries::ObjectManager::FrontendAttributes, type: :graphql d
     let(:expected_result_customer) { nil }
 
     shared_context 'when fetching frontend attributes as agent and customer' do
-      context 'with an agent', authenticated_as: :user, db_strategy: :reset do
+      context 'with an agent', authenticated_as: :user do
         let(:user) { create(:admin) }
         let(:object_attribute) do
           create(:object_manager_attribute_text, object_name: object, screens: { 'edit' => {
@@ -44,9 +44,7 @@ RSpec.describe Gql::Queries::ObjectManager::FrontendAttributes, type: :graphql d
                      'shown'    => true,
                      'required' => true,
                    }
-                 } }).tap do
-            ObjectManager::Attribute.migration_execute
-          end
+                 } }).tap { |attribute| attribute.update!(to_create: false) }
         end
 
         it 'returns frontend object attributes' do
@@ -141,17 +139,25 @@ RSpec.describe Gql::Queries::ObjectManager::FrontendAttributes, type: :graphql d
             },
 
             {
-              'name'       => 'shared',
-              'display'    => 'Shared organization',
-              'dataType'   => 'boolean',
-              'dataOption' => { 'null'       => true,
-                                'default'    => true,
-                                'note'       => "Customers in the organization can view each other's items.",
-                                'item_class' => 'formGroup--halfSize',
-                                'options'    => { 'true'  => 'yes',
-                                                  'false' => 'no' },
-                                'translate'  => true,
-                                'permission' => ['admin.organization'] },
+              'name'       => 'sharing_mode',
+              'display'    => 'Ticket sharing',
+              'dataType'   => 'select',
+              'dataOption' => { 'default'            => 'none',
+                                'options'            => { 'none'       => 'None',
+                                                          'per_role'   => 'Per role',
+                                                          'per_member' => 'Per member',
+                                                          'everyone'   => 'Everyone' },
+                                'historical_options' => { 'none'       => 'None',
+                                                          'per_role'   => 'Per role',
+                                                          'per_member' => 'Per member',
+                                                          'everyone'   => 'Everyone' },
+                                'nulloption'         => false,
+                                'null'               => false,
+                                'maxlength'          => 255,
+                                'note'               => 'Which users of the organization can see and update the tickets of its other members.',
+                                'item_class'         => 'formGroup--halfSize',
+                                'translate'          => true,
+                                'permission'         => ['admin.organization'] },
               'isInternal' => true,
             },
 
@@ -218,16 +224,16 @@ RSpec.describe Gql::Queries::ObjectManager::FrontendAttributes, type: :graphql d
           ],
           'screens'    => [
             {
-              'name'       => 'edit',
-              'attributes' => %w[name shared domain_assignment domain vip note active],
+              'name'       => 'create',
+              'attributes' => %w[name sharing_mode domain_assignment domain vip note active],
             },
             {
-              'name'       => 'create',
-              'attributes' => %w[name shared domain_assignment domain vip note active],
+              'name'       => 'edit',
+              'attributes' => %w[name sharing_mode domain_assignment domain vip note active],
             },
             {
               'name'       => 'view',
-              'attributes' => %w[name shared domain_assignment domain note],
+              'attributes' => %w[name sharing_mode domain_assignment domain note],
             }
           ],
         }
@@ -272,11 +278,11 @@ RSpec.describe Gql::Queries::ObjectManager::FrontendAttributes, type: :graphql d
           ],
           'screens'    => [
             {
-              'name'       => 'edit',
+              'name'       => 'create',
               'attributes' => %w[name domain note],
             },
             {
-              'name'       => 'create',
+              'name'       => 'edit',
               'attributes' => %w[name domain note],
             },
             {
@@ -288,6 +294,16 @@ RSpec.describe Gql::Queries::ObjectManager::FrontendAttributes, type: :graphql d
       end
 
       include_context 'when fetching frontend attributes as agent and customer'
+
+      context 'with an admin of organizations only', authenticated_as: :user do
+        let(:user) { create(:user, roles: [create(:role, permission_names: 'admin.organization')]) }
+
+        it 'shows the ticket sharing on the view screen' do
+          gql.execute(query, variables: variables)
+
+          expect(gql.result.data['screens'].find { |screen| screen['name'] == 'view' }['attributes']).to include('sharing_mode')
+        end
+      end
     end
 
     context 'with object "Ticket"' do
@@ -454,6 +470,14 @@ RSpec.describe Gql::Queries::ObjectManager::FrontendAttributes, type: :graphql d
           ],
           'screens'    => [
             {
+              'attributes' => ['tags'],
+              'name'       => 'create_bottom'
+            },
+            {
+              'attributes' => %w[group_id owner_id state_id pending_time priority_id],
+              'name'       => 'create_middle'
+            },
+            {
               'attributes' => %w[title customer_id organization_id],
               'name'       => 'create_top'
             },
@@ -461,15 +485,7 @@ RSpec.describe Gql::Queries::ObjectManager::FrontendAttributes, type: :graphql d
               'attributes' => %w[group_id owner_id state_id pending_time priority_id],
               'name'       => 'edit'
             },
-            {
-              'attributes' => %w[group_id owner_id state_id pending_time priority_id],
-              'name'       => 'create_middle'
-            },
-            { 'attributes' => %w[group_id owner_id state_id pending_time priority_id], 'name' => 'overview_bulk' },
-            {
-              'attributes' => ['tags'],
-              'name'       => 'create_bottom'
-            }
+            { 'attributes' => %w[group_id owner_id state_id pending_time priority_id], 'name' => 'overview_bulk' }
           ]
         }
       end
@@ -604,6 +620,14 @@ RSpec.describe Gql::Queries::ObjectManager::FrontendAttributes, type: :graphql d
           ],
           'screens'    => [
             {
+              'attributes' => [],
+              'name'       => 'create_bottom'
+            },
+            {
+              'attributes' => %w[group_id state_id],
+              'name'       => 'create_middle'
+            },
+            {
               'attributes' => %w[title organization_id],
               'name'       => 'create_top'
             },
@@ -611,15 +635,7 @@ RSpec.describe Gql::Queries::ObjectManager::FrontendAttributes, type: :graphql d
               'attributes' => ['state_id'],
               'name'       => 'edit'
             },
-            {
-              'attributes' => %w[group_id state_id],
-              'name'       => 'create_middle'
-            },
-            { 'attributes' => [], 'name' => 'overview_bulk' },
-            {
-              'attributes' => [],
-              'name'       => 'create_bottom'
-            }
+            { 'attributes' => [], 'name' => 'overview_bulk' }
           ]
         }
       end
@@ -627,7 +643,7 @@ RSpec.describe Gql::Queries::ObjectManager::FrontendAttributes, type: :graphql d
       include_context 'when fetching frontend attributes as agent and customer'
     end
 
-    context 'with an external data source attribute', authenticated_as: :user, db_strategy: :reset do
+    context 'with an external data source attribute', authenticated_as: :user do
       let(:user)   { create(:agent) }
       let(:object) { 'Ticket' }
       let(:object_attribute) do
@@ -640,7 +656,7 @@ RSpec.describe Gql::Queries::ObjectManager::FrontendAttributes, type: :graphql d
                  'verify_ssl'               => false,
                },
                screens:                 { 'edit' => { 'ticket.agent' => { 'shown' => true } } })
-          .tap { ObjectManager::Attribute.migration_execute }
+          .tap { |attribute| attribute.update!(to_create: false) }
       end
 
       before do
@@ -656,7 +672,7 @@ RSpec.describe Gql::Queries::ObjectManager::FrontendAttributes, type: :graphql d
       end
     end
 
-    context 'with object "Ticket" with agent-customer', authenticated_as: :user, db_strategy: :reset do
+    context 'with object "Ticket" with agent-customer', authenticated_as: :user do
       let(:user)   { create(:agent_and_customer) }
       let(:object) { 'Ticket' }
       let(:object_attribute) do
@@ -665,7 +681,7 @@ RSpec.describe Gql::Queries::ObjectManager::FrontendAttributes, type: :graphql d
                    'shown'    => true,
                    'required' => true,
                  }
-               } }).tap { ObjectManager::Attribute.migration_execute }
+               } }).tap { |attribute| attribute.update!(to_create: false) }
       end
 
       before do
@@ -681,6 +697,19 @@ RSpec.describe Gql::Queries::ObjectManager::FrontendAttributes, type: :graphql d
             include(name: 'edit_customer', attributes: not_include(object_attribute.name))
           )
         )
+      end
+    end
+
+    context 'when another caller reads the attributes later in the same request', authenticated_as: :agent do
+      let(:agent)  { create(:agent) }
+      let(:object) { 'Ticket' }
+
+      it 'leaves the attribute records unchanged' do
+        gql.execute(query, variables: variables)
+
+        group = ObjectManager::Object.new('Ticket').attributes(agent).find { |attribute| attribute[:name] == 'group_id' }
+
+        expect(group).not_to include(:belongs_to)
       end
     end
   end

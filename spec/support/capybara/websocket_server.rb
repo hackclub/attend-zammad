@@ -2,7 +2,7 @@
 
 # The hostname and the port of this run are resolved there - recomputing them
 #   here would let the two files disagree (e.g. for CAPYBARA_HOSTNAME setups
-#   like .devcontainer/with-selenium).
+#   like .devcontainer/with-playwright).
 require_relative 'driven_by'
 
 RSpec.configure do |config|
@@ -11,9 +11,15 @@ RSpec.configure do |config|
   localhost_authority.save # make sure the certificate is created
 
   config.around(:each, type: :system) do |example|
+    with_websocket_server(example, server_required: example.metadata.fetch(:websocket, true), localhost_authority:)
+  end
 
-    server_required = example.metadata.fetch(:websocket, true)
+  # Playwright specs only need it for the old chat widget, so they ask for it.
+  config.around(:each, type: :playwright, websocket: true) do |example|
+    with_websocket_server(example, server_required: true, localhost_authority:)
+  end
 
+  def with_websocket_server(example, server_required:, localhost_authority:)
     if server_required
       ensure_port_available!(WS_PORT)
 

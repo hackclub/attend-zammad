@@ -8,8 +8,10 @@ import { mockApplicationConfig } from '#tests/support/mock-applicationConfig.ts'
 import { mockPermissions } from '#tests/support/mock-permissions.ts'
 
 import { mockOrganizationQuery } from '#shared/entities/organization/graphql/queries/organization.mocks.ts'
+import { getOrganizationUpdatesSubscriptionHandler } from '#shared/entities/organization/graphql/subscriptions/organizationUpdates.mocks.ts'
 import { createDummyTicket } from '#shared/entities/ticket-article/__tests__/mocks/ticket.ts'
 import {
+  EnumOrganizationSharingMode,
   EnumTicketStateTypeCategory,
   type Organization,
   type UserEdge,
@@ -25,7 +27,8 @@ import { getTicketByOrganizationUpdatesSubscriptionHandler } from '#desktop/enti
 
 const copyToClipboardMock = vi.fn()
 
-vi.mock('#shared/composables/useCopyToClipboard.ts', async () => ({
+vi.mock('#shared/composables/useCopyToClipboard.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#shared/composables/useCopyToClipboard.ts')>()),
   useCopyToClipboard: () => ({ copyToClipboard: copyToClipboardMock }),
 }))
 
@@ -40,7 +43,7 @@ const organizationData: Organization = {
   id: convertToGraphQLId('Organization', 1),
   internalId: 1,
   name: 'Zammad Foundation',
-  shared: true,
+  sharingMode: EnumOrganizationSharingMode.Everyone,
   domain: '',
   domainAssignment: false,
   active: true,
@@ -185,6 +188,29 @@ describe('Organization Detail View', () => {
       expect(within(items[1]).getByRole('heading')).toHaveAccessibleName('Zammad Foundation')
     })
 
+    it('copies the organization name, then with the link via the period shortcut', async () => {
+      const { view } = await visitOrganizationView()
+
+      copyToClipboardMock.mockClear()
+
+      await view.events.keyboard('...')
+
+      expect(copyToClipboardMock).toHaveBeenCalledTimes(2)
+      expect(copyToClipboardMock).toHaveBeenNthCalledWith(1, 'Zammad Foundation')
+      expect(copyToClipboardMock).toHaveBeenNthCalledWith(2, [
+        {
+          data: {
+            'text/html':
+              '<a href="http://zammad.example.com/desktop/organizations/1">Zammad Foundation</a>',
+            'text/plain': 'Zammad Foundation\nhttp://zammad.example.com/desktop/organizations/1',
+          },
+          options: {
+            presentationStyle: 'unspecified',
+          },
+        },
+      ])
+    })
+
     it('copies organization name', async () => {
       const { view, header } = await visitOrganizationView()
 
@@ -247,14 +273,98 @@ describe('Organization Detail View', () => {
     })
   })
 
-  describe('Object attributes', () => {
+  describe('Entity attributes', () => {
     it('displays organization attributes', async () => {
       const { main } = await visitOrganizationView()
 
-      expect(within(main).getByText('Shared organization').parentElement).toHaveTextContent('yes')
+      expect(within(main).getByText('Ticket sharing').parentElement).toHaveTextContent('Everyone')
       expect(within(main).getByText('Domain based assignment').parentElement).toHaveTextContent(
         'no',
       )
+    })
+
+    it.each([
+      [EnumOrganizationSharingMode.PerRole, 'Per role (2)'],
+      [EnumOrganizationSharingMode.PerMember, 'Per member (0)'],
+    ])(
+      'displays the sharing mode %s with the number of selected roles or members',
+      async (sharingMode, text) => {
+        mockOrganizationQuery({
+          organization: {
+            ...organizationData,
+            sharingMode,
+            sharingRoles: { totalCount: 2 },
+            sharingMembers: { totalCount: 0 },
+          },
+        })
+
+        const { main } = await visitOrganizationView()
+
+        expect(within(main).getByText('Ticket sharing').parentElement).toHaveTextContent(text)
+      },
+    )
+
+    it('displays the sharing mode none without a number', async () => {
+      mockOrganizationQuery({
+        organization: {
+          ...organizationData,
+          sharingMode: EnumOrganizationSharingMode.None,
+          sharingRoles: { totalCount: 0 },
+          sharingMembers: { totalCount: 0 },
+        },
+      })
+
+      const { main } = await visitOrganizationView()
+
+      const row = within(main).getByText('Ticket sharing').parentElement
+
+      expect(row).toHaveTextContent('None')
+      expect(row).not.toHaveTextContent('(')
+    })
+
+    it('updates the number of selected roles when the organization changes', async () => {
+      const organization = {
+        ...organizationData,
+        sharingMode: EnumOrganizationSharingMode.PerRole,
+        sharingRoles: { totalCount: 1 },
+        sharingMembers: { totalCount: 0 },
+      }
+
+      mockOrganizationQuery({ organization })
+
+      const { main } = await visitOrganizationView()
+
+      expect(within(main).getByText('Ticket sharing').parentElement).toHaveTextContent(
+        'Per role (1)',
+      )
+
+      await getOrganizationUpdatesSubscriptionHandler().trigger({
+        organizationUpdates: {
+          organization: { ...organization, sharingRoles: { totalCount: 3 } },
+        },
+      })
+
+      await waitFor(() =>
+        expect(within(main).getByText('Ticket sharing').parentElement).toHaveTextContent(
+          'Per role (3)',
+        ),
+      )
+    })
+
+    it('displays no sharing mode without the attribute', async () => {
+      mockOrganizationQuery({
+        organization: {
+          ...organizationData,
+          sharingMode: null,
+          sharingRoles: null,
+          sharingMembers: null,
+        },
+      })
+
+      const { main } = await visitOrganizationView()
+
+      expect(within(main).getByText('Domain based assignment')).toBeInTheDocument()
+      expect(within(main).queryByText('Ticket sharing')).not.toBeInTheDocument()
     })
   })
 

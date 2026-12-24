@@ -27,7 +27,7 @@ RSpec.describe Gql::Queries::Tickets::ByCustomer, type: :graphql do
   end
   let(:variables)           { { customerId: gql.id(customer), stateTypeCategory: state_type_category } }
   let(:group)               { create(:group) }
-  let(:organization)        { create(:organization, shared: true) }
+  let(:organization)        { create(:organization, sharing_mode: 'everyone') }
   let(:customer)            { create(:customer, organization:) }
   let!(:customer_ticket)    { create(:ticket, group:, customer:, organization:) }
   let(:user)                { create(:agent, groups: [group]) }
@@ -107,7 +107,13 @@ RSpec.describe Gql::Queries::Tickets::ByCustomer, type: :graphql do
           let(:customer_without_org_2) { create(:customer, organization: nil) }
           let(:ticket_without_org)     { create(:ticket, group:, customer: customer_without_org, organization: nil) }
           let(:ticket_without_org_2)   { create(:ticket, group:, customer: customer_without_org_2, organization: nil) }
-          let(:variables)              { { customerId: gql.id(customer_without_org), customerOrganizations: true, stateTypeCategory: state_type_category } }
+          # The tickets have to exist before the outer `before` executes the query.
+          let(:variables) do
+            ticket_without_org
+            ticket_without_org_2
+
+            { customerId: gql.id(customer_without_org), customerOrganizations: true, stateTypeCategory: state_type_category }
+          end
 
           it 'returns no tickets from other users without organization' do
             expect(gql.result.data).to eq(

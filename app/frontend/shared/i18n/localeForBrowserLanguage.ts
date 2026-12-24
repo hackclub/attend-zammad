@@ -3,11 +3,9 @@
 import type { LocalesQuery } from '#shared/graphql/types.ts'
 import { EnumTextDirection } from '#shared/graphql/types.ts'
 
-import type { LastArrayElement } from 'type-fest'
+import type { LocaleData } from './types.ts'
 
-const localeForBrowserLanguage = (
-  locales: LocalesQuery['locales'],
-): NonNullable<LastArrayElement<LocalesQuery['locales']>> => {
+const localeForBrowserLanguage = (locales: LocalesQuery['locales']): LocaleData => {
   const userLanguages = window.navigator.languages || [window.navigator.language]
 
   for (const userLanguage of userLanguages.values()) {
@@ -30,6 +28,7 @@ const localeForBrowserLanguage = (
     name: 'English (United States)',
     dir: EnumTextDirection.Ltr,
     active: true,
+    language: 'en',
   }
 }
 

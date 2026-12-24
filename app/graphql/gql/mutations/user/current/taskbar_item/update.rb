@@ -14,9 +14,8 @@ module Gql::Mutations
       preferences = taskbar_item.preferences || {}
       preferences[:dirty] = input[:dirty].presence || false
 
-      input.delete(:dirty)
-
-      hash = input.to_h.merge(
+      # Only the list priority mutation sorts. The client's prio may predate a reorder and undo it.
+      hash = input.to_h.except(:dirty, :prio).merge(
         preferences: preferences
       )
 

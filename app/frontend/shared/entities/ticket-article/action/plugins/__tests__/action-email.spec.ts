@@ -45,6 +45,7 @@ describe('email permissions', () => {
       const article = createTicketArticle()
       article.type = {
         __typename: 'TicketArticleType',
+        id: convertToGraphQLId('TicketArticleType', 'email'),
         name: 'email',
       }
       const actions = createTestArticleActions(ticket, article)
@@ -63,10 +64,12 @@ describe('email permissions', () => {
       const article = createTicketArticle()
       article.type = {
         __typename: 'TicketArticleType',
+        id: convertToGraphQLId('TicketArticleType', 'phone'),
         name: 'phone',
       }
       article.sender = {
         __typename: 'TicketArticleSender',
+        id: convertToGraphQLId('TicketArticleSender', 'Customer'),
         name: EnumTicketArticleSenderName.Customer,
       }
       const actions = createTestArticleActions(ticket, article)
@@ -82,10 +85,12 @@ describe('email permissions', () => {
       const article = createTicketArticle()
       article.type = {
         __typename: 'TicketArticleType',
+        id: convertToGraphQLId('TicketArticleType', 'phone'),
         name: 'phone',
       }
       article.sender = {
         __typename: 'TicketArticleSender',
+        id: convertToGraphQLId('TicketArticleSender', 'Agent'),
         name: EnumTicketArticleSenderName.Agent,
       }
       const actions = createTestArticleActions(ticket, article)
@@ -100,10 +105,12 @@ describe('email permissions', () => {
       const article = createTicketArticle()
       article.type = {
         __typename: 'TicketArticleType',
+        id: convertToGraphQLId('TicketArticleType', 'email'),
         name: 'email',
       }
       article.sender = {
         __typename: 'TicketArticleSender',
+        id: convertToGraphQLId('TicketArticleSender', 'Agent'),
         name: EnumTicketArticleSenderName.Agent,
       }
       return {
@@ -126,6 +133,26 @@ describe('email permissions', () => {
       expect(actions.find((action) => action.name === 'email-reply-all')).toBeDefined()
     })
 
+    it('reply-all action is available for agent email sent to a system address with external CC', () => {
+      const { ticket, article } = setupAction()
+      article.from = {
+        raw: 'agent@example.com',
+        parsed: [{ emailAddress: 'agent@example.com', isSystemAddress: false }],
+      }
+      article.to = {
+        raw: 'support@example.com',
+        parsed: [{ emailAddress: 'support@example.com', isSystemAddress: true }],
+      }
+      article.cc = {
+        raw: 'external@example.com',
+        parsed: [{ emailAddress: 'external@example.com', isSystemAddress: false }],
+      }
+
+      const actions = createTestArticleActions(ticket, article)
+
+      expect(actions.find((action) => action.name === 'email-reply-all')).toBeDefined()
+    })
+
     it('reply-all action is not available for agent with email article and multiple non-unique emails', () => {
       const { ticket, article } = setupAction()
       article.to = {
@@ -140,10 +167,34 @@ describe('email permissions', () => {
       expect(actions.find((action) => action.name === 'email-reply-all')).toBeUndefined()
     })
 
+    it('reply-all action is not available for agent with email article from customer whose address is repeated in another case', () => {
+      const { ticket, article } = setupAction()
+      article.sender = {
+        __typename: 'TicketArticleSender',
+        id: convertToGraphQLId('TicketArticleSender', 'Customer'),
+        name: EnumTicketArticleSenderName.Customer,
+      }
+      article.from = {
+        raw: '',
+        parsed: [{ emailAddress: 'Notify+AbCdEf@Example.com', isSystemAddress: false }],
+      }
+      article.to = {
+        raw: '',
+        parsed: [{ emailAddress: 'zammad@example.com', isSystemAddress: true }],
+      }
+      article.cc = {
+        raw: '',
+        parsed: [{ emailAddress: 'notify+abcdef@example.com', isSystemAddress: false }],
+      }
+      const actions = createTestArticleActions(ticket, article)
+      expect(actions.find((action) => action.name === 'email-reply-all')).toBeUndefined()
+    })
+
     it('reply-all action is available for agent with email article from customer and multiple unique emails', () => {
       const { ticket, article } = setupAction()
       article.sender = {
         __typename: 'TicketArticleSender',
+        id: convertToGraphQLId('TicketArticleSender', 'Customer'),
         name: EnumTicketArticleSenderName.Customer,
       }
       article.to = {
@@ -162,6 +213,7 @@ describe('email permissions', () => {
       const { ticket, article } = setupAction()
       article.sender = {
         __typename: 'TicketArticleSender',
+        id: convertToGraphQLId('TicketArticleSender', 'Agent'),
         name: EnumTicketArticleSenderName.Agent,
       }
       article.to = {
@@ -182,6 +234,7 @@ describe('email permissions', () => {
       const { ticket, article } = setupAction()
       article.sender = {
         __typename: 'TicketArticleSender',
+        id: convertToGraphQLId('TicketArticleSender', 'Agent'),
         name: EnumTicketArticleSenderName.Agent,
       }
       article.to = {
@@ -200,6 +253,7 @@ describe('email permissions', () => {
       const { ticket, article } = setupAction()
       article.sender = {
         __typename: 'TicketArticleSender',
+        id: convertToGraphQLId('TicketArticleSender', 'Agent'),
         name: EnumTicketArticleSenderName.Agent,
       }
       article.to = {
@@ -217,10 +271,12 @@ describe('email permissions', () => {
       const { ticket, article } = setupAction()
       article.sender = {
         __typename: 'TicketArticleSender',
+        id: convertToGraphQLId('TicketArticleSender', 'Customer'),
         name: EnumTicketArticleSenderName.Customer,
       }
       article.type = {
         __typename: 'TicketArticleType',
+        id: convertToGraphQLId('TicketArticleType', 'web'),
         name: 'web',
         communication: true,
       }
@@ -267,6 +323,7 @@ describe('email permissions', () => {
       ticket.group.emailAddress = null
       article.type = {
         __typename: 'TicketArticleType',
+        id: convertToGraphQLId('TicketArticleType', 'email'),
         name: 'email',
       }
       const actions = createTestArticleActions(ticket, article)

@@ -24,21 +24,7 @@ vi.mock('@tiptap/vue-3', () => {
 
 vi.mock('@tiptap/pm/state', () => {
   return {
-    PluginKey: vi.fn((name: string) => name),
-  }
-})
-
-vi.mock('prosemirror-model', () => {
-  return {
-    DOMSerializer: {
-      fromSchema: vi.fn(() => ({
-        serializeFragment: vi.fn(() => {
-          const fragment = document.createDocumentFragment()
-          fragment.textContent = 'selected text'
-          return fragment
-        }),
-      })),
-    },
+    PluginKey: class {},
   }
 })
 
@@ -144,6 +130,22 @@ describe('keyboard interactions', () => {
 })
 
 describe('basic toolbar testing', () => {
+  it('names no keyboard shortcuts', () => {
+    mockPermissions(['ticket.agent'])
+
+    const view = renderComponent(FieldEditorActionBar, {
+      props: {
+        contentType: 'text/html',
+        visible: true,
+        disabledExtensions: [],
+        formId: getUuid(),
+      },
+    })
+
+    expect(view.getByRole('button', { name: 'Format as bold' })).toBeInTheDocument()
+    expect(view.baseElement.querySelector('[aria-keyshortcuts]')).toBeNull()
+  })
+
   it("don't see disabled actions", () => {
     mockPermissions(['ticket.agent'])
 
@@ -177,7 +179,7 @@ describe('basic toolbar testing', () => {
 
     expect(view.getByIconName('text-modules')).toBeInTheDocument()
 
-    expect(view.getByLabelText('Insert text from knowledge base answer')).toBeInTheDocument()
+    expect(view.getByLabelText('Insert knowledge base answer')).toBeInTheDocument()
     expect(view.getByIconName('book')).toBeInTheDocument()
 
     expect(view.queryByRole('button', { name: 'Mention user' })).not.toBeInTheDocument()

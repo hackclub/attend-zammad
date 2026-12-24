@@ -49,18 +49,6 @@ class Auth::TwoFactor
     true
   end
 
-  def initiate_authentication(method)
-    return {} if method.nil?
-
-    method_object = method_object(method)
-    return {} if method_object.nil?
-
-    result = method_object.initiate_authentication
-    return {} if result.nil?
-
-    result
-  end
-
   def verify_configuration?(method, payload, configuration)
     return false if method.nil?
 
@@ -95,7 +83,11 @@ class Auth::TwoFactor
   end
 
   def user_setup_required?
-    enabled? && !user_configured? && Setting.get('two_factor_authentication_enforce_role_ids').any? { |role_id| user.role_ids.include? role_id.to_i }
+    return false if !enabled? || user_configured?
+
+    active_role_ids = user.active_role_ids
+
+    Setting.get('two_factor_authentication_enforce_role_ids').any? { |role_id| active_role_ids.include? role_id.to_i }
   end
 
   def user_configured?

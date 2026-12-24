@@ -447,6 +447,8 @@ Zammad/PreferNegatedIfOverUnless:
     - "bin/rspec"
 
 Zammad/ExistsDateTimePrecision:
+  # The correction changes what a released migration creates, without a repair for existing systems.
+  SafeAutoCorrect: false
   Include:
     - "db/migrate/*.rb"
     - "**/db/addon/**/*.rb"
@@ -498,6 +500,11 @@ Zammad/EnsuresTimeZoneAtSpecTopLevel:
   Include:
     - "spec/system/**/*.rb"
 
+Zammad/QualifyShadowedModel:
+  Enabled: true
+  Include:
+    - "app/**/*.rb"
+
 Zammad/GraphqlAuthorizeAllowPublicAccess:
   Enabled: true
   Include:
@@ -543,6 +550,15 @@ Zammad/MigrationEnsureIntegerForeignKey:
   Include:
     - "db/migrate/*.rb"
 
+# Addon migrations keep their down: uninstalling a package runs them in reverse.
+Zammad/MigrationUpOnly:
+  Enabled: true
+  Include:
+    - "db/migrate/*.rb"
+  Exclude:
+    # Copied from engines (e.g. *.active_storage.rb) and kept as shipped.
+    - "db/migrate/*.*.rb"
+
 Capybara/RSpec/NegationMatcherAfterVisit:
   Description: "Allow to use negated matcher after visit"
   Enabled: false
@@ -587,6 +603,3 @@ Lint/MissingSuper:
   Description: "Checks for missing super calls in overridden methods. Skips Service classes."
   Exclude:
     - "app/services/**/*"
-
-Rails/StrongParametersExpect:
-  Enabled: false

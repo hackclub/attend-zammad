@@ -4,12 +4,14 @@
 import { computed, toRef } from 'vue'
 
 import CommonUserAvatar from '#shared/components/CommonUserAvatar/CommonUserAvatar.vue'
+import { useKeyboardShortcutHint } from '#shared/composables/useKeyboardShortcut/useKeyboardShortcutHint.ts'
 import { useSessionStore } from '#shared/stores/session.ts'
 
 import CommonPopover from '#desktop/components/CommonPopover/CommonPopover.vue'
 import { usePopover } from '#desktop/components/CommonPopover/usePopover.ts'
 import CommonPopoverMenu from '#desktop/components/CommonPopoverMenu/CommonPopoverMenu.vue'
 import { avatarMenuItems } from '#desktop/components/layout/LayoutSidebar/LeftSidebar/AvatarMenu/plugins/index.ts'
+import { useSidebarPopoverShortcut } from '#desktop/components/layout/LayoutSidebar/LeftSidebar/useSidebarPopoverShortcut.ts'
 import { SidebarName } from '#desktop/components/layout/types.ts'
 import { useSidebarDisplay } from '#desktop/components/layout/useSidebarDisplay.ts'
 
@@ -20,6 +22,10 @@ const { isSidebarCollapsed } = useSidebarDisplay(SidebarName.Primary)
 const avatarSize = computed(() => (isSidebarCollapsed?.value ? 'small' : 'normal'))
 
 const { popover, popoverTarget, toggle, isOpen: popoverIsOpen } = usePopover()
+
+useSidebarPopoverShortcut('user-menu', () => toggle(true))
+
+const { attribute: keyboardShortcutAttribute } = useKeyboardShortcutHint('user-menu')
 </script>
 
 <template>
@@ -48,6 +54,7 @@ const { popover, popoverTarget, toggle, isOpen: popoverIsOpen } = usePopover()
       'outline-blue-800! hover:outline-blue-800!': popoverIsOpen,
     }"
     :aria-label="user?.fullname || user?.email || $t('User menu')"
+    :aria-keyshortcuts="keyboardShortcutAttribute"
     aria-controls="user-menu-popover"
     aria-expanded="false"
     @click="toggle(true)"

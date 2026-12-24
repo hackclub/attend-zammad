@@ -7,7 +7,8 @@ on:
       - develop-*
   schedule:
     # Build for develop only once per workday to save space in packagehall.
-    - cron:  '20 6 * * 1-5'
+    # Finish before the GitLab nightly (05:00 Europe/Berlin) tests the package, so its scenarios match.
+    - cron:  '20 1 * * 2-6'
   workflow_dispatch:
 
 permissions:
@@ -41,18 +42,20 @@ jobs:
           VERSION=$(cat VERSION)
           echo "version=$VERSION" >> $GITHUB_OUTPUT
       - name: Package
-        uses: pkgr/action/package@v1
+        uses: pkgr/action/package@v2
         id: package
         with:
           target: ${{ matrix.target }}
           version: ${{ steps.setup.outputs.version }}
           debug: true
+          # Keep the build cache per branch, otherwise develop's cache is restored and its gems and assets end up in the package.
+          cache_prefix: ${{ github.ref_name }}
           # Don't require Redis or Postgres (use fake DATABASE_URL to make Rails validation happy).
           env: |
             DATABASE_URL=postgresql://zammad:/zammad
             ZAMMAD_SAFE_MODE=1
       - name: Publish
-        uses: pkgr/action/publish@v1
+        uses: pkgr/action/publish@v2
         with:
           target: ${{ matrix.target }}
           token: ${{ secrets.PACKAGER_PUBLISH_TOKEN }}

@@ -106,6 +106,15 @@ $(function() {
     ],
     translations: {
     // ZAMMAD_TRANSLATIONS_START
+      'ar': {
+        'Attachments': 'المرفقات',
+        'Email': 'البريد الإلكتروني',
+        'Message': 'رسالة',
+        'Name': 'الاسم',
+        'Your Email': 'بريدكم الإلكتروني',
+        'Your Message…': 'رسالتكم…',
+        'Your Name': 'اسمكم',
+      },
       'bn': {
         'Attachments': 'সংযুক্তি',
         'Email': 'ইমেইল',
@@ -117,9 +126,9 @@ $(function() {
       },
       'cs': {
         'Attachments': 'Přílohy',
-        'Email': 'Email',
+        'Email': 'E-mail',
         'Message': 'Zpráva',
-        'Name': 'Jméno',
+        'Name': 'Název',
         'Your Email': 'Váš e-mail',
         'Your Message…': 'Vaše zpráva…',
         'Your Name': 'Vaše jméno',
@@ -300,18 +309,18 @@ $(function() {
         'Email': 'Имејл',
         'Message': 'Порука',
         'Name': 'Назив',
-        'Your Email': 'Ваш имејл',
-        'Your Message…': 'Ваша порука…',
-        'Your Name': 'Ваше име',
+        'Your Email': 'Твој имејл',
+        'Your Message…': 'Твоја порука…',
+        'Your Name': 'Твоје име',
       },
       'sr-latn-rs': {
         'Attachments': 'Prilozi',
         'Email': 'Imejl',
         'Message': 'Poruka',
         'Name': 'Naziv',
-        'Your Email': 'Vaš imejl',
-        'Your Message…': 'Vaša poruka…',
-        'Your Name': 'Vaše ime',
+        'Your Email': 'Tvoj imejl',
+        'Your Message…': 'Tvoja poruka…',
+        'Your Name': 'Tvoje ime',
       },
       'sv': {
         'Attachments': 'Bilagor',

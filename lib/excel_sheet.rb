@@ -13,18 +13,63 @@ class ExcelSheet
     @records         = records
     @timezone        = timezone.presence || Setting.get('timezone_default')
     @locale          = locale || Locale.default
-    @tempfile        = Tempfile.new('excel-export.xlsx')
-    @workbook        = WriteXLSX.new(@tempfile)
-    @format_decimal  = @workbook.add_format(num_format: '0.00')
-    @worksheet       = @workbook.add_worksheet
-    @contents        = nil
+    @directory       = File.join(Dir.tmpdir, "excel-export-#{SecureRandom.hex(16)}")
     @current_row     = 0
     @current_column  = 0
 
     @lookup_cache = {}
+  end
 
-    @format_time = @workbook.add_format(num_format: 'yyyy-mm-dd hh:mm:ss')
-    @format_date = @workbook.add_format(num_format: 'yyyy-mm-dd')
+  # Generates the spreadsheet and returns it as a File opened for reading.
+  #
+  # The file is already deleted from disk when it is returned: its data stays
+  #   available only until the caller closes the File, and nothing is left
+  #   behind if the process dies. Use this in server processes, e.g. to send the
+  #   spreadsheet as a download with ApplicationController::HasDownload#send_tempfile,
+  #   as it keeps the result out of memory.
+  #
+  # A spreadsheet can only be generated once per instance.
+  def file
+    raise "#{self.class}#file can only be called once per instance." if @generated
+
+    @generated = true
+
+    # write_xlsx creates the output and its intermediate files with default permissions.
+    FileUtils.mkdir(@directory, mode: 0o700)
+
+    begin
+      create_workbook
+      gen_header
+      gen_rows
+      gen_footer
+
+      File.open(File.join(@directory, 'export.xlsx'), 'rb')
+    ensure
+      FileUtils.rm_rf(@directory)
+    end
+  end
+
+  # Generates the spreadsheet and returns its content as a String.
+  #
+  # This keeps the complete spreadsheet in memory, which is fine for scripts and
+  #   small exports. Use #file instead wherever the result is passed on as a
+  #   file anyway, e.g. for downloads.
+  def content
+    generated_file = file
+    generated_file.read
+  ensure
+    generated_file&.close
+  end
+
+  # In optimization mode, write_xlsx creates its temporary files as soon as a
+  #   worksheet is added, so this has to wait until the directory exists.
+  def create_workbook
+    @workbook   = WriteXLSX.new(File.join(@directory, 'export.xlsx'), tempdir: @directory, optimization: true)
+    @worksheet  = @workbook.add_worksheet
+
+    @format_decimal = @workbook.add_format(num_format: '0.00')
+    @format_time    = @workbook.add_format(num_format: 'yyyy-mm-dd hh:mm:ss')
+    @format_date    = @workbook.add_format(num_format: 'yyyy-mm-dd')
 
     @format_headline = @workbook.add_format
     @format_headline.set_bold
@@ -40,20 +85,6 @@ class ExcelSheet
     @format_footer.set_italic
     @format_footer.set_color('gray')
     @format_footer.set_size(8)
-  end
-
-  def contents
-    file = File.new(@tempfile, 'r')
-    contents = file.read
-    file.close
-    contents
-  end
-
-  def content
-    gen_header
-    gen_rows
-    gen_footer
-    contents
   end
 
   def gen_header
@@ -152,7 +183,7 @@ class ExcelSheet
     end
     if object[:data_type] !~ %r{^(multi_)?tree_select$} && object[:data_option].present? && object[:data_option]['options'].present?
       display_values = ObjectManager::Attribute.data_options_hash(object[:data_option]['options'])
-      value = Array(value).map { |v| display_values[v] }.join(',')
+      value = Array(value).map { |v| display_values[v.to_s] }.join(',')
     end
     if value.is_a?(Array)
       value = value.join(',')

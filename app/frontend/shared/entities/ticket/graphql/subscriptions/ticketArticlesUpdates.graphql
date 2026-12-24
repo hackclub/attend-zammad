@@ -4,6 +4,7 @@ subscription ticketArticleUpdates($ticketId: ID!) {
       id
       createdAt
       sender {
+        id
         name
       }
     }
@@ -11,5 +12,6 @@ subscription ticketArticleUpdates($ticketId: ID!) {
       ...ticketArticleAttributes
     }
     removeArticleId
+    refetchArticles
   }
 }

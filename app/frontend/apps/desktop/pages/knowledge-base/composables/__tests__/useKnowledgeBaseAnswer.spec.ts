@@ -17,11 +17,15 @@ import {
   mockKnowledgeBaseAnswerQueryError,
   waitForKnowledgeBaseAnswerQueryCalls,
 } from '#desktop/entities/knowledge-base/graphql/queries/knowledgeBaseAnswer.mocks.ts'
+import { mockKnowledgeBaseAnswersQuery } from '#desktop/entities/knowledge-base/graphql/queries/knowledgeBaseAnswers.mocks.ts'
+import { mockKnowledgeBaseCategorySubcategoriesQuery } from '#desktop/entities/knowledge-base/graphql/queries/knowledgeBaseCategorySubcategories.mocks.ts'
 import { getKnowledgeBaseAnswerUpdatesSubscriptionHandler } from '#desktop/entities/knowledge-base/graphql/subscriptions/knowledgeBaseAnswerUpdates.mocks.ts'
 import { getKnowledgeBaseContentUpdatesSubscriptionHandler } from '#desktop/entities/knowledge-base/graphql/subscriptions/knowledgeBaseContentUpdates.mocks.ts'
 import { useKnowledgeBaseStore } from '#desktop/entities/knowledge-base/stores/knowledgeBase.ts'
 
 import { useKnowledgeBaseAnswer } from '../useKnowledgeBaseAnswer.ts'
+import { useKnowledgeBaseAnswers } from '../useKnowledgeBaseAnswers.ts'
+import { useKnowledgeBaseCategorySubcategories } from '../useKnowledgeBaseCategorySubcategories.ts'
 
 const KB_ID = convertToGraphQLId('KnowledgeBase', 1)
 const ANSWER_ID = convertToGraphQLId('KnowledgeBase::Answer', 5)
@@ -48,6 +52,7 @@ const routerRoutes = [
 
 let api: ReturnType<typeof useKnowledgeBaseAnswer>
 
+// eslint-disable-next-line vue/one-component-per-file
 const TestComponent = defineComponent({
   props: {
     answerId: { type: String, default: undefined },
@@ -97,6 +102,122 @@ const mountKeptAlive = (props: { answerId?: string; locale?: string } = {}) => {
       shown.value = true
       await flushPromises()
     },
+  }
+}
+
+// The two listing queries of the browse page an answer is opened from, run for real so they leave
+//   behind exactly the cache entries that page leaves behind - the category's own pre-info and one
+//   per listed answer. Seeding the fragments by hand would prove only that the reads compose, not
+//   that anything actually writes what they ask for.
+// What the browse page of a category asks for: the category's own pre-info and one listed answer.
+const mockCategoryListing = ({
+  categoryId,
+  categoryTitle,
+  answerId,
+  answerTitle,
+  translationId,
+  editor = true,
+}: {
+  categoryId: string
+  categoryTitle: string
+  answerId: string
+  answerTitle: string
+  translationId: number
+  editor?: boolean
+}) => {
+  mockKnowledgeBaseCategorySubcategoriesQuery({
+    knowledgeBaseCategorySubcategories: {
+      category: {
+        id: categoryId,
+        directAnswerCount: 1,
+        directSubcategoryCount: 0,
+        breadcrumb: [{ id: categoryId, translation: { title: categoryTitle } }],
+        // Stated in full, never left to the automocker: a generated flag differs from run to run.
+        policy: {
+          update: editor,
+          destroy: editor,
+          createSubcategory: editor,
+          createAnswer: editor,
+          updateAnswer: editor,
+          destroyAnswer: editor,
+        },
+      },
+      subcategories: [],
+    },
+  })
+
+  mockKnowledgeBaseAnswersQuery({
+    knowledgeBaseAnswers: {
+      totalCount: 1,
+      edges: [
+        {
+          node: {
+            id: answerId,
+            category: { id: categoryId },
+            translation: {
+              id: convertToGraphQLId('KnowledgeBase::Answer::Translation', translationId),
+              title: answerTitle,
+            },
+          },
+        },
+      ],
+      pageInfo: { endCursor: null, hasNextPage: false },
+    },
+  })
+}
+
+const browseCategory = async (categoryId = CATEGORY_ID) => {
+  // eslint-disable-next-line vue/one-component-per-file
+  const CategoryPage = defineComponent({
+    setup() {
+      useKnowledgeBaseCategorySubcategories({
+        categoryId: ref(categoryId),
+        locale: ref('en-us'),
+      })
+      useKnowledgeBaseAnswers({
+        categoryId: ref(categoryId),
+        locale: ref('en-us'),
+      })
+      return () => null
+    },
+  })
+
+  renderComponent(CategoryPage, { router: true, routerRoutes })
+
+  await flushPromises()
+}
+
+const browseCategoryAnswersFirst = async () => {
+  const showCategorySubcategories = ref(false)
+
+  // eslint-disable-next-line vue/one-component-per-file
+  const CategorySubcategories = defineComponent({
+    setup() {
+      useKnowledgeBaseCategorySubcategories({
+        categoryId: ref(CATEGORY_ID),
+        locale: ref('en-us'),
+      })
+      return () => null
+    },
+  })
+
+  // eslint-disable-next-line vue/one-component-per-file
+  const CategoryPage = defineComponent({
+    setup() {
+      useKnowledgeBaseAnswers({
+        categoryId: ref(CATEGORY_ID),
+        locale: ref('en-us'),
+      })
+      return () => (showCategorySubcategories.value ? h(CategorySubcategories) : null)
+    },
+  })
+
+  renderComponent(CategoryPage, { router: true, routerRoutes })
+  await flushPromises()
+
+  return async () => {
+    showCategorySubcategories.value = true
+    await flushPromises()
   }
 }
 
@@ -217,6 +338,162 @@ describe('useKnowledgeBaseAnswer', () => {
       )
       expect(api.knowledgeBaseAnswerQuery.operationError().value?.message).toBe('Nope')
       expect(api.answerConfirmed.value).toBe(false)
+    })
+  })
+
+  // The header of an answer opened from the category that lists it renders before the answer's own
+  //   query resolves: the listed answer and its category are both in the cache already. Anything
+  //   short of that put a skeleton in the top bar for one round trip, which collapsed the header
+  //   to the loader's own height and grew it back again.
+  describe('the cached header', () => {
+    beforeEach(() => {
+      mockCategoryListing({
+        categoryId: CATEGORY_ID,
+        categoryTitle: 'Support',
+        answerId: ANSWER_ID,
+        answerTitle: 'Some Answer',
+        translationId: 1,
+      })
+    })
+
+    it('opens the header from the cache while the answer query is still out', async () => {
+      await browseCategory()
+
+      mountComposable({ answerId: ANSWER_ID, locale: 'en-us' })
+
+      // Nothing is flushed in between, so what is in hand now can only have come from the cache.
+      expect(api.headerLoading.value).toBe(false)
+      expect(api.cachedHeader.value?.id).toBe(ANSWER_ID)
+      expect(api.cachedHeader.value?.translation?.title).toBe('Some Answer')
+      expect(api.cachedHeader.value?.breadcrumb.map((item) => item.translation?.title)).toEqual([
+        'Support',
+      ])
+    })
+
+    // What decides between the editor's warning and the reader's note about a missing translation,
+    //   before the answer brings its own policy.
+    it.each([true, false])(
+      'says from the cached category policy whether the answer may be edited (%s)',
+      async (editor) => {
+        mockCategoryListing({
+          categoryId: CATEGORY_ID,
+          categoryTitle: 'Support',
+          answerId: ANSWER_ID,
+          answerTitle: 'Some Answer',
+          translationId: 1,
+          editor,
+        })
+
+        await browseCategory()
+
+        mountComposable({ answerId: ANSWER_ID, locale: 'en-us' })
+
+        expect(api.cachedHeader.value?.canEdit).toBe(editor)
+      },
+    )
+
+    // An answer query caches the breadcrumb of the category, but no policy of it - so the header
+    //   still opens from the cache, and leaves the question open.
+    it('leaves it open when nothing has cached the category policy', async () => {
+      mockAnswerWithNavigation(1)
+
+      const view = mountComposable({ answerId: ANSWER_ID, locale: 'en-us' })
+      await flushPromises()
+
+      view.unmount()
+
+      mountComposable({ answerId: ANSWER_ID, locale: 'en-us' })
+
+      expect(api.cachedHeader.value?.id).toBe(ANSWER_ID)
+      expect(api.cachedHeader.value?.canEdit).toBeUndefined()
+    })
+
+    // A field is cached per argument it was asked with, so a read in another locale finds an entry
+    //   nothing ever wrote - and a half-filled header is one more interim state, not one less.
+    it('does not open the header from another locale than the one that wrote it', async () => {
+      await browseCategory()
+
+      mountComposable({ answerId: ANSWER_ID, locale: 'de-de' })
+
+      expect(api.cachedHeader.value).toBeUndefined()
+      expect(api.headerLoading.value).toBe(true)
+    })
+
+    // Reached without passing the category listing - a deep link, a search hit in a category
+    //   nobody has browsed. The answer may well be cached, its category's breadcrumb is not, and a
+    //   title above an empty breadcrumb would be exactly the kind of frame this removes.
+    it('skeletons the header when the category it names is not cached', async () => {
+      mountComposable({ answerId: ANSWER_ID, locale: 'en-us' })
+
+      expect(api.cachedHeader.value).toBeUndefined()
+      expect(api.headerLoading.value).toBe(true)
+    })
+
+    it('reacts when the category breadcrumb is cached after the answer listing', async () => {
+      const loadCategorySubcategories = await browseCategoryAnswersFirst()
+
+      mountComposable({ answerId: ANSWER_ID, locale: 'en-us' })
+
+      expect(api.cachedHeader.value).toBeUndefined()
+      expect(api.headerLoading.value).toBe(true)
+
+      await loadCategorySubcategories()
+
+      expect(api.cachedHeader.value?.id).toBe(ANSWER_ID)
+      expect(api.cachedHeader.value?.breadcrumb.map((item) => item.translation?.title)).toEqual([
+        'Support',
+      ])
+      expect(api.headerLoading.value).toBe(false)
+    })
+
+    it('hands over to the loaded answer once it arrives', async () => {
+      await browseCategory()
+
+      mountComposable({ answerId: ANSWER_ID, locale: 'en-us' })
+      await flushPromises()
+
+      expect(api.headerLoading.value).toBe(false)
+      expect(api.answer.value?.translation?.title).toBe('Some Answer')
+    })
+
+    // The section keeps one reader mounted across answers, so the header follows the id it is
+    //   given and drops what it showed when the next answer is not cached.
+    it('follows a change of the answer id', async () => {
+      await browseCategory()
+
+      const view = mountComposable({ answerId: ANSWER_ID, locale: 'en-us', withNavigation: false })
+      expect(api.cachedHeader.value?.translation?.title).toBe('Some Answer')
+
+      await view.rerender({ answerId: NEXT_ANSWER_ID })
+      expect(api.cachedHeader.value).toBeUndefined()
+
+      await view.rerender({ answerId: ANSWER_ID })
+      expect(api.cachedHeader.value?.translation?.title).toBe('Some Answer')
+    })
+
+    // The breadcrumb is read by the category the answer names, so it has to move with the answer.
+    it('follows a change to a cached answer of another category', async () => {
+      await browseCategory()
+
+      mockCategoryListing({
+        categoryId: ANCESTOR_CATEGORY_ID,
+        categoryTitle: 'Billing',
+        answerId: NEXT_ANSWER_ID,
+        answerTitle: 'Next Answer',
+        translationId: 6,
+      })
+      await browseCategory(ANCESTOR_CATEGORY_ID)
+
+      const view = mountComposable({ answerId: ANSWER_ID, locale: 'en-us', withNavigation: false })
+      expect(api.cachedHeader.value?.breadcrumb.map((item) => item.translation?.title)).toEqual([
+        'Support',
+      ])
+
+      await view.rerender({ answerId: NEXT_ANSWER_ID })
+      expect(api.cachedHeader.value?.translation?.title).toBe('Next Answer')
+      expect(api.cachedHeader.value?.breadcrumb.map((item) => item.translation?.title)).toEqual([
+        'Billing',
+      ])
     })
   })
 

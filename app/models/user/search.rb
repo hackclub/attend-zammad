@@ -7,11 +7,28 @@ class User
     include CanSearch
 
     included do
+      scope :search_sql_query_extension, lambda { |params|
+        query = params[:query]&.delete('*')
+        next if query.blank?
+
+        pattern = "%#{SqlHelper.quote_like(query.to_s.downcase)}%"
+        search_columns = columns.select { |column| column.type == :string && !column.try(:array) }.map(&:name)
+
+        where_or_cis(search_columns, pattern).or(
+          where("LOWER(CONCAT(users.firstname, ' ', users.lastname)) LIKE :pattern OR LOWER(CONCAT(users.lastname, ' ', users.firstname)) LIKE :pattern", pattern:)
+        )
+      }
+
       scope :search_sql_extension, lambda { |params|
         statement = all
 
         if params[:role_ids]
           statement = statement.joins(:roles).where('roles.id' => params[:role_ids])
+        end
+
+        if params[:organization_id].present?
+          organization = Organization.find_by(id: params[:organization_id])
+          statement    = organization ? statement.where(id: organization.all_members.reorder(nil).reselect(:id)) : statement.none
         end
 
         if params[:group_ids]
@@ -62,6 +79,11 @@ returns if user has no permissions to search
         }
       end
 
+      # Admins of organizations find the members of an organization, to select them for its ticket sharing.
+      def search_permitted?(params)
+        super || (params[:organization_id].present? && params[:current_user]&.permissions?('admin.organization'))
+      end
+
       def search_default_sort_by
         %w[active updated_at]
       end
@@ -71,10 +93,13 @@ returns if user has no permissions to search
       end
 
       def search_params_pre(params)
-        return if params[:permissions].blank?
+        return if params[:role_ids].nil? && params[:permissions].blank?
 
-        params[:role_ids] ||= []
-        params[:role_ids] |= Role.with_permissions(params[:permissions]).pluck(:id)
+        params[:role_ids] = Array(params[:role_ids]).compact_blank
+        params[:role_ids] |= Role.with_permissions(params[:permissions]).pluck(:id) if params[:permissions].present?
+
+        # An empty role filter matches nobody.
+        params[:ids] = [] if params[:role_ids].empty?
       end
 
       def search_query_extension(params)
@@ -82,13 +107,25 @@ returns if user has no permissions to search
         if params[:role_ids].present?
           query_extension['bool'] ||= {}
           query_extension['bool']['must'] ||= []
-          if !params[:role_ids].is_a?(Array)
-            params[:role_ids] = [params[:role_ids]]
-          end
           access_condition = {
             'query_string' => { 'default_field' => 'role_ids', 'query' => "\"#{params[:role_ids].join('" OR "')}\"" }
           }
           query_extension['bool']['must'].push access_condition
+        end
+
+        # Members of the organization, primary or secondary.
+        if params[:organization_id].present?
+          query_extension['bool'] ||= {}
+          query_extension['bool']['must'] ||= []
+          query_extension['bool']['must'].push({
+                                                 'bool' => {
+                                                   'should'               => [
+                                                     { 'term' => { 'organization_id' => params[:organization_id].to_i } },
+                                                     { 'term' => { 'organization_ids' => params[:organization_id].to_i } },
+                                                   ],
+                                                   'minimum_should_match' => 1,
+                                                 }
+                                               })
         end
 
         if params[:group_ids].present?

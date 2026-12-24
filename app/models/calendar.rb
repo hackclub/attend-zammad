@@ -130,146 +130,46 @@ returns
 
 =begin
 
-syn all calendars with ical feeds
+sync all calendars with ical feeds
 
   success = Calendar.sync
 
 returns
 
-  true # or false
+  true
 
 =end
 
   def self.sync
-    Calendar.find_each(&:sync_ical)
+    Calendar.find_each do |calendar|
+      calendar.sync_ical
+    rescue ActiveRecord::AdapterError
+      raise
+    rescue => e
+      Rails.logger.error "Calendar ##{calendar.id}: #{e.inspect}"
+      Rails.logger.error e.backtrace.join("\n")
+    end
     true
   end
 
 =begin
 
-syn one calendars with ical feed
+sync one calendar with its ical feed
 
   calendar = Calendar.find(4711)
-  success = calendar.sync
+  synced = calendar.sync_ical
 
 returns
 
-  true # or false
+  true  # the feed was synced, its outcome is in #last_log
+  false # nothing was synced: no feed, a warm cache, or the calendar could not be saved
 
 =end
 
-  def sync_ical(without_save = nil)
-    return if !ical_url
+  def sync_ical
+    return false if ical_url.blank?
 
-    # only sync every 5 days
-    if id
-      cache_key = "CalendarIcal::#{id}"
-      cache = Rails.cache.read(cache_key)
-      return if !last_log && cache && cache[:ical_url] == ical_url
-    end
-
-    begin
-      events = {}
-      if ical_url.present?
-        events = Calendar.fetch_parse(ical_url)
-      end
-
-      # sync with public_holidays
-      self.public_holidays ||= {}
-
-      # remove old ical entries if feed has changed
-      public_holidays.each do |day, meta|
-        next if !public_holidays[day]['feed']
-        next if meta['feed'] == Digest::MD5.hexdigest(ical_url)
-
-        public_holidays.delete(day)
-      end
-
-      # sync new ical feed dates
-      events.each do |day, summary|
-        public_holidays[day] ||= {}
-
-        # ignore if already added or changed
-        next if public_holidays[day].key?('active')
-
-        # entry already exists
-        next if summary == public_holidays[day][:summary]
-
-        # create new entry
-        public_holidays[day] = {
-          active:  true,
-          summary: summary,
-          feed:    Digest::MD5.hexdigest(ical_url)
-        }
-      end
-      self.last_log = nil
-      if id
-        Rails.cache.write(
-          cache_key,
-          { public_holidays: public_holidays, ical_url: ical_url },
-          { expires_in: 1.day },
-        )
-      end
-    rescue => e
-      self.last_log = e.inspect
-    end
-
-    self.last_sync = Time.zone.now
-    if !without_save
-      save
-    end
-    true
-  end
-
-  def self.fetch_parse(location)
-    result = UserAgent.get(location, {}, { validate_safety: { allow_private: true } })
-    raise result.error if !result.success?
-
-    cal_file = result.body
-
-    cals = Icalendar::Calendar.parse(cal_file)
-    cal = cals.first
-
-    return {} if cal.nil?
-
-    events = {}
-    cal.events.each do |event|
-      if event.rrule.present?
-
-        # loop till days
-        interval_frame_start = Date.parse("#{1.year.ago}-01-01")
-        interval_frame_end   = Date.parse("#{3.years.from_now}-12-31")
-        occurrences          = event.occurrences_between(interval_frame_start, interval_frame_end)
-        if occurrences.present?
-          occurrences.each do |occurrence|
-            result = Calendar.day_and_comment_by_event(event, occurrence.start_time)
-            next if !result
-
-            events[result[0]] = result[1]
-          end
-        end
-      end
-      next if event.dtstart < 1.year.ago
-      next if event.dtstart > 3.years.from_now
-
-      result = Calendar.day_and_comment_by_event(event, event.dtstart)
-      next if !result
-
-      events[result[0]] = result[1]
-    end
-    events.sort.to_h
-  end
-
-  # get day and comment by event
-  def self.day_and_comment_by_event(event, start_time)
-    day = "#{start_time.year}-#{format('%<month>02d', month: start_time.month)}-#{format('%<day>02d', day: start_time.day)}"
-    comment = event.summary || event.description
-    comment = comment.to_utf8(fallback: :read_as_sanitized_binary)
-
-    # ignore daylight saving time entries
-    return if comment.match?(%r{(daylight saving|sommerzeit|summertime)}i)
-
-    [day, comment]
+    Service::Calendar::Ical::Sync.execute(calendar: self)
   end
 
 =begin
@@ -397,7 +297,7 @@ returns
   def fetch_ical
     return true if !ical_url_changed?
 
-    sync_ical(true)
+    Service::Calendar::Ical::Sync.execute(calendar: self, save: false)
     true
   end
 

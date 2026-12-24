@@ -3,7 +3,9 @@
 import Mention, { type MentionOptions } from '@tiptap/extension-mention'
 import { type Ref } from 'vue'
 
-import buildMentionSuggestion from '#shared/components/Form/fields/FieldEditor/features/suggestions/suggestions.ts'
+import buildMentionSuggestion, {
+  openSuggestion,
+} from '#shared/components/Form/fields/FieldEditor/features/suggestions/suggestions.ts'
 import type { FormFieldContext } from '#shared/components/Form/types/field.ts'
 import { getNodeByName } from '#shared/components/Form/utils.ts'
 import { ensureGraphqlId } from '#shared/graphql/utils.ts'
@@ -13,16 +15,30 @@ import { debouncedQuery, htmlCleanup } from '#shared/utils/helpers.ts'
 import { useTextModuleSuggestionsLazyQuery } from '../graphql/queries/textModule/textModuleSuggestions.api.ts'
 
 import type { FieldEditorProps, MentionTextItem } from '../types.ts'
-import type { CommandProps } from '@tiptap/core'
 
 export const EXTENSION_NAME = 'mentionText'
 
-const ACTIVATOR = '::'
+export const TEXT_MODULE_ACTIVATOR = '::'
 
 const LIMIT_QUERY_MODULES = 10
 
+// Built once: TipTap's `extend()` keeps the new extension as `child` of the shared `Mention`, and
+//   nothing clears it again, so one built per editor would keep the last editor's form alive.
+const MentionExtension = Mention.extend({
+  name: EXTENSION_NAME,
+  addCommands: () => ({
+    openTextMention: () => openSuggestion(TEXT_MODULE_ACTIVATOR),
+  }),
+  addOptions() {
+    return {
+      ...(this as unknown as { parent: () => MentionOptions }).parent?.(),
+      permission: 'ticket.agent',
+    }
+  },
+})
+
 export default (context: Ref<FormFieldContext<FieldEditorProps>>) => {
-  const queryHandler = new QueryHandler(useTextModuleSuggestionsLazyQuery({ query: '' }))
+  const queryHandler = new QueryHandler(useTextModuleSuggestionsLazyQuery())
 
   const getTextModules = async (query: string) => {
     const { meta: editorMeta = {}, formId } = context.value
@@ -53,24 +69,9 @@ export default (context: Ref<FormFieldContext<FieldEditorProps>>) => {
     return data?.textModuleSuggestions || []
   }
 
-  return Mention.extend({
-    name: EXTENSION_NAME,
-    addCommands: () => ({
-      openTextMention:
-        () =>
-        // TODO: Check if this explicit typing is still needed after the stable release of next TipTap version.
-        ({ chain }: CommandProps) =>
-          chain().insertContent(` ${ACTIVATOR}`).run(),
-    }),
-    addOptions() {
-      return {
-        ...(this as unknown as { parent: () => MentionOptions }).parent?.(),
-        permission: 'ticket.agent',
-      }
-    },
-  }).configure({
+  return MentionExtension.configure({
     suggestion: buildMentionSuggestion({
-      activator: ACTIVATOR,
+      activator: TEXT_MODULE_ACTIVATOR,
       type: 'text',
       label: __('Text modules'),
       placeholder: __('Start typing to search for text modules…'),

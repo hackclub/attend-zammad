@@ -1,8 +1,9 @@
 # syntax=docker/dockerfile:1
 # check=error=true
 
-ARG RUBY_VERSION=3.4.9
+ARG RUBY_VERSION=4.0.10
 ARG NODE_VERSION=24
+ARG SYFT_VERSION=1.58.0
 
 FROM docker.io/library/ruby:$RUBY_VERSION-slim-trixie AS base
 
@@ -18,7 +19,7 @@ WORKDIR /opt/zammad
 RUN apt-get update -qq && \
     apt-get install -y postgresql-common && \
     /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y && \
-    apt-get install -y --no-install-recommends libjemalloc2 curl libimlib2 libpq5 nginx gnupg postgresql-client && \
+    apt-get install -y --no-install-recommends libjemalloc2 curl libimlib2 nginx gnupg postgresql-client && \
     apt-get remove -y --purge exim4-base exim4-config bsd-mailx && \
     apt-get autoremove -y --purge && \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives
@@ -36,6 +37,9 @@ FROM node:${NODE_VERSION}-trixie-slim AS node
 RUN npm -g install corepack && corepack enable pnpm && \
     rm /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
+# Throw-away stage to get the syft binary for the SBOM
+FROM docker.io/anchore/syft:v${SYFT_VERSION} AS syft
+
 # Throw-away build stage to reduce size of final image
 FROM base AS build
 
@@ -48,7 +52,7 @@ SHELL ["/bin/bash", "-o", "errexit", "-o", "pipefail", "-c"]
 
 # Install packages needed to build gems and node modules
 RUN apt-get update -qq && \
-    apt-get install --no-install-recommends -y build-essential git libimlib2-dev libpq-dev libyaml-dev && \
+    apt-get install --no-install-recommends -y build-essential git libimlib2-dev libssl-dev libyaml-dev && \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives
 
 # Install application gems
@@ -109,13 +113,17 @@ RUN if compgen -G "packages/*/*.zpm" > /dev/null; then \
 RUN touch db/schema.rb && \
     ZAMMAD_SAFE_MODE=1 DATABASE_URL=postgresql://zammad:/zammad bundle exec rake assets:precompile
 
+# The JS dependencies only exist compiled into the assets, the SBOM stage merges their SBOM.
+#   It is generated while node_modules still exists, which provides the licenses.
+RUN pnpm sbom --prod --sbom-format cyclonedx --sbom-type application > /tmp/pnpm-lock.cdx.json
+
 RUN script/build/cleanup.sh
 
 # Precompile bootsnap code for faster boot times
 RUN bundle exec bootsnap precompile --gemfile app/ lib/
 
-# Final stage for app image
-FROM base
+# App image, the final stage only adds its SBOM
+FROM base AS app
 
 # Ensure latest patches are applied.
 RUN apt-get update -qq && \
@@ -170,3 +178,18 @@ ENTRYPOINT ["/opt/zammad/bin/docker-entrypoint"]
 
 # Set labels to help portainer.io admins to access rails console.
 LABEL io.portainer.commands.rails-console="bundle exec rails c"
+
+# Throw-away stage to scan the app image, so neither syft nor its input ship.
+FROM app AS sbom
+USER root
+RUN --mount=from=syft,source=/syft,target=/tmp/syft \
+    --mount=from=build,source=/tmp/pnpm-lock.cdx.json,target=/opt/zammad/pnpm-lock.cdx.json \
+    /tmp/syft scan dir:/ \
+      --profile installation \
+      --source-name zammad \
+      --source-version "$(cat VERSION)" \
+      --output cyclonedx-json=/sbom.cdx.json
+
+# Final stage
+FROM app
+COPY --from=sbom /sbom.cdx.json /opt/zammad/sbom.cdx.json

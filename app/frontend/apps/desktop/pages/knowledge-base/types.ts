@@ -7,8 +7,10 @@ import type {
   KnowledgeBaseCategoryTranslation,
 } from '#shared/graphql/schema-types.ts'
 import type {
+  KnowledgeBaseAnswerPreInfoFragment,
   KnowledgeBaseAnswerQuery,
   KnowledgeBaseCategoryPolicyFragment,
+  KnowledgeBaseCategoryBreadcrumbFragment,
   KnowledgeBaseSearchQuery,
 } from '#shared/graphql/types.ts'
 
@@ -35,25 +37,6 @@ export type KnowledgeBaseSortingScope = KnowledgeBaseContentScope
 export type KnowledgeBaseSortingModes = Partial<
   Record<KnowledgeBaseSortingScope, KnowledgeBaseSortingMode>
 >
-
-export interface KnowledgeBaseLocaleCompact {
-  id: string
-  primary: boolean
-  systemLocale: {
-    id: string
-    locale: string
-    name: string
-  }
-}
-
-export interface KnowledgeBaseCompact {
-  id: string
-  title: string | null | undefined
-  iconset: string
-  isPubliclyAvailable: boolean
-  isVisiblePublicly: boolean
-  kbLocales: KnowledgeBaseLocaleCompact[]
-}
 
 export interface KnowledgeBaseCategoryCompact {
   id: string
@@ -99,6 +82,19 @@ export type CategoryBreadcrumb = (Pick<
 // Derived from the query document, so the answer header cannot drift from what
 //   it actually fetches.
 export type KnowledgeBaseAnswerHeader = NonNullable<KnowledgeBaseAnswerQuery['knowledgeBaseAnswer']>
+
+// The same header, as it is served from the cache while that query is still on its way: the two
+//   pre-info fragments assembled into one record (useKnowledgeBaseAnswer). Derived from the
+//   fragments for the same reason as above - the header reads whichever of the two it has.
+export type KnowledgeBaseAnswerCachedHeader = {
+  id: string
+  translation: KnowledgeBaseAnswerPreInfoFragment['translation']
+  visibility: KnowledgeBaseAnswerPreInfoFragment['visibility']
+  breadcrumb: KnowledgeBaseCategoryBreadcrumbFragment['breadcrumb']
+  // Whether the user may edit the answer, from its category's cached `policy.updateAnswer`.
+  //   Undefined when nothing has cached that policy.
+  canEdit?: boolean
+}
 
 // One search hit as the result list receives it — likewise derived from the query document.
 export type KnowledgeBaseSearchResult =

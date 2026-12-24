@@ -11,10 +11,6 @@ RSpec.shared_examples 'HasRoles' do |group_access_factory:|
 
     describe '#role_access?' do
 
-      it 'responds to role_access?' do
-        expect(subject).to respond_to(:role_access?)
-      end
-
       context 'active Role' do
         before do
           role.group_names_access_map = {
@@ -59,6 +55,56 @@ RSpec.shared_examples 'HasRoles' do |group_access_factory:|
       end
     end
 
+    describe '#active_role_ids' do
+      before do
+        subject.roles.push(role)
+        subject.save
+      end
+
+      it 'lists IDs of active Roles' do
+        expect(subject.active_role_ids).to include(role.id)
+      end
+
+      it 'omits IDs of inactive Roles' do
+        role_inactive = create(:role, active: false)
+        subject.roles.push(role_inactive)
+
+        expect(subject.active_role_ids).not_to include(role_inactive.id)
+      end
+
+      it 'omits IDs of Roles deactivated after assignment' do
+        role.update!(active: false)
+
+        expect(subject.active_role_ids).not_to include(role.id)
+      end
+    end
+
+    describe '#group_ids_access' do
+
+      it 'lists Group IDs of active Role' do
+        role.group_names_access_map = {
+          group_role.name => 'read',
+        }
+
+        subject.roles.push(role)
+        subject.save
+
+        expect(subject.group_ids_access('read')).to include(group_role.id)
+      end
+
+      it 'prevents inactive Role' do
+        role_inactive = create(:role, active: false)
+        role_inactive.group_names_access_map = {
+          group_role.name => 'read',
+        }
+
+        subject.roles.push(role_inactive)
+        subject.save
+
+        expect(subject.group_ids_access('read')).not_to include(group_role.id)
+      end
+    end
+
     describe '.role_access_ids' do
 
       before do
@@ -68,10 +114,6 @@ RSpec.shared_examples 'HasRoles' do |group_access_factory:|
 
         subject.roles.push(role)
         subject.save
-      end
-
-      it 'responds to role_access_ids' do
-        expect(described_class).to respond_to(:role_access_ids)
       end
 
       it 'lists only active instance IDs' do

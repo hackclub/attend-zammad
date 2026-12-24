@@ -32,7 +32,7 @@ RSpec.describe 'Mobile > Ticket > Update', app: :mobile, authenticated_as: :agen
   #  - policy says that only agent with "read" access, but not "change" access can view this
   #  - if user can view ticket, he can also change it
   context 'when user cannot update ticket', authenticated_as: :viewer do
-    let(:organization) { create(:organization, shared: true) }
+    let(:organization) { create(:organization, sharing_mode: 'everyone') }
     let(:viewer) do
       user = create(:agent, groups: [group], organization: organization)
       user.group_names_access_map = {
@@ -58,9 +58,9 @@ RSpec.describe 'Mobile > Ticket > Update', app: :mobile, authenticated_as: :agen
     it 'does not show "save" button, but shows form as menu with sections' do
       visit "/tickets/#{ticket.id}/information"
 
+      expect(find('section', text: %r{Tags})).to have_text('foo, bar')
       expect(page).to have_no_button('Save')
       expect(page).to have_no_css('output', text: 'Tags')
-      expect(find('section', text: %r{Tags})).to have_text('foo, bar')
       expect(find('section', text: %r{Group})).to have_text(ticket.group.name)
       expect(find('section', text: %r{State})).to have_text(ticket.state.name)
     end
@@ -145,7 +145,9 @@ RSpec.describe 'Mobile > Ticket > Update', app: :mobile, authenticated_as: :agen
 
           expect(page).to have_css('[role="status"][aria-label="Validation failed"]')
 
-          date_input.type_datetime(date)
+          date_input.select_datetime(date)
+
+          expect(date_input).to have_datetime(date)
         end
 
         ticket.reload

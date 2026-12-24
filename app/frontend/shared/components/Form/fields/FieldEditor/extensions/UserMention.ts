@@ -6,7 +6,9 @@ import {
   NotificationTypes,
   useNotifications,
 } from '#shared/components/CommonNotifications/index.ts'
-import buildMentionSuggestion from '#shared/components/Form/fields/FieldEditor/features/suggestions/suggestions.ts'
+import buildMentionSuggestion, {
+  openSuggestion,
+} from '#shared/components/Form/fields/FieldEditor/features/suggestions/suggestions.ts'
 import type { FormFieldContext } from '#shared/components/Form/types/field.ts'
 import { getNodeByName } from '#shared/components/Form/utils.ts'
 import { ensureGraphqlId } from '#shared/graphql/utils.ts'
@@ -17,22 +19,32 @@ import { debouncedQuery } from '#shared/utils/helpers.ts'
 import { useMentionSuggestionsLazyQuery } from '../graphql/queries/mention/mentionSuggestions.api.ts'
 
 import type { FieldEditorProps, MentionUserItem } from '../types.ts'
-import type { CommandProps, MarkConfig, ParentConfig } from '@tiptap/core'
+import type { MarkConfig, ParentConfig } from '@tiptap/core'
 import type { Ref } from 'vue'
 
 export const EXTENSION_NAME = 'mentionUser'
-export const EXTENSION_LINK_NAME = 'mentionUserLink'
+const EXTENSION_LINK_NAME = 'mentionUserLink'
 
-const ACTIVATOR = '@@'
+export const USER_MENTION_ACTIVATOR = '@@'
+
+// Built once: TipTap's `extend()` keeps the new extension as `child` of the shared `Mention`, and
+//   nothing clears it again, so one built per editor would keep the last editor's form alive.
+const MentionExtension = Mention.extend({
+  name: EXTENSION_NAME,
+  addCommands: () => ({
+    openUserMention: () => openSuggestion(USER_MENTION_ACTIVATOR),
+  }),
+  addOptions() {
+    return {
+      ...(this as unknown as { parent: () => MentionOptions }).parent?.(),
+      permission: 'ticket.agent',
+    }
+  },
+})
 
 export default (context: Ref<FormFieldContext<FieldEditorProps>>) => {
   const app = useApplicationStore()
-  const queryMentionsHandler = new QueryHandler(
-    useMentionSuggestionsLazyQuery({
-      query: '',
-      groupId: '',
-    }),
-  )
+  const queryMentionsHandler = new QueryHandler(useMentionSuggestionsLazyQuery())
 
   const getUserMentions = async (query: string, group: string) => {
     const { data } = await queryMentionsHandler.query({
@@ -44,24 +56,9 @@ export default (context: Ref<FormFieldContext<FieldEditorProps>>) => {
     return data?.mentionSuggestions || []
   }
 
-  return Mention.extend({
-    name: EXTENSION_NAME,
-    addCommands: () => ({
-      openUserMention:
-        () =>
-        // TODO: Check if this explicit typing is still needed after the release of TipTap version. > ^3.3
-        ({ chain }: CommandProps) =>
-          chain().insertContent(` ${ACTIVATOR}`).run(),
-    }),
-    addOptions() {
-      return {
-        ...(this as unknown as { parent: () => MentionOptions }).parent?.(),
-        permission: 'ticket.agent',
-      }
-    },
-  }).configure({
+  return MentionExtension.configure({
     suggestion: buildMentionSuggestion({
-      activator: ACTIVATOR,
+      activator: USER_MENTION_ACTIVATOR,
       type: 'user',
       label: __('Users'),
       placeholder: __('Start typing to search for users…'),

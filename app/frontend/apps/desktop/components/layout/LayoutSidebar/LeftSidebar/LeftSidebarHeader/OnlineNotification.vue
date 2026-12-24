@@ -1,17 +1,18 @@
 <!-- Copyright (C) 2012-2026 Zammad Foundation, https://zammad-foundation.org/ -->
 
 <script setup lang="ts">
-import { usePermission, useWebNotification, whenever } from '@vueuse/core'
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { useActivityMessage } from '#shared/composables/activity-message/useActivityMessage.ts'
 import { useConfirmation } from '#shared/composables/useConfirmation.ts'
+import { useKeyboardShortcutHint } from '#shared/composables/useKeyboardShortcut/useKeyboardShortcutHint.ts'
 import { useOnlineNotificationSound } from '#shared/composables/useOnlineNotification/useOnlineNotificationSound.ts'
 import { useOnlineNotificationActions } from '#shared/entities/online-notification/composables/useOnlineNotificationActions.ts'
 import { useOnlineNotificationCount } from '#shared/entities/online-notification/composables/useOnlineNotificationCount.ts'
 import { useOnlineNotificationList } from '#shared/entities/online-notification/composables/useOnlineNotificationList.ts'
 import type { OnlineNotification } from '#shared/graphql/types.ts'
+import { getIdFromGraphQLId } from '#shared/graphql/utils.ts'
 import { edgesToArray } from '#shared/utils/helpers.ts'
 import { cleanupMarkup } from '#shared/utils/markup.ts'
 
@@ -19,20 +20,27 @@ import CommonPopover from '#desktop/components/CommonPopover/CommonPopover.vue'
 import { usePopover } from '#desktop/components/CommonPopover/usePopover.ts'
 import NotificationButton from '#desktop/components/layout/LayoutSidebar/LeftSidebar/LeftSidebarHeader/OnlineNotification/NotificationButton.vue'
 import NotificationPopover from '#desktop/components/layout/LayoutSidebar/LeftSidebar/LeftSidebarHeader/OnlineNotification/NotificationPopover.vue'
+import { useSidebarPopoverShortcut } from '#desktop/components/layout/LayoutSidebar/LeftSidebar/useSidebarPopoverShortcut.ts'
+import {
+  useBrowserNotification,
+  useBrowserNotificationTab,
+} from '#desktop/composables/useBrowserNotification.ts'
 
 const webNotificationList = new Map<ID, Notification>()
 
-const { unseenCount } = useOnlineNotificationCount()
+const { unseenCount, notificationsCountSubscription } = useOnlineNotificationCount()
 
 const { popover, popoverTarget, toggle, open, close } = usePopover()
 
+useSidebarPopoverShortcut('notifications', () => toggle(true))
+
+const { attribute: keyboardShortcutAttribute } = useKeyboardShortcutHint('notifications')
+
 const { play, isEnabled } = useOnlineNotificationSound()
 
-const notificationPermission = usePermission('notifications')
+const { permissionGranted, show } = useBrowserNotification()
 
-const { notificationsCountSubscription } = useOnlineNotificationCount()
-
-const { show, isSupported, permissionGranted, ensurePermissions } = useWebNotification()
+const { isNotifyingTab } = useBrowserNotificationTab()
 
 const {
   notificationList,
@@ -48,7 +56,7 @@ const { waitForConfirmation } = useConfirmation()
 
 let mutationTriggered = false
 let hasInitialCountRun = false
-let previousUnseenCount = 0
+let lastAlertedId = 0
 
 const router = useRouter()
 
@@ -63,9 +71,14 @@ const handleOpenWebNotification = (notification: OnlineNotification, link?: stri
 const runMarkAsSeen = async (notification: OnlineNotification) => {
   if (notification.seen) return
 
+  // The object ID marks every notification for that object, which no route change does for an
+  //   open one. A standalone object has no policy to authorize, so its notification ID is sent.
+  const isStandalone = notification.metaObject?.__typename === 'OnlineNotificationStandalone'
+  const objectId = isStandalone ? notification.id : (notification.metaObject?.id ?? notification.id)
+
   mutationTriggered = true
 
-  await seenNotification(notification.id)
+  await seenNotification(objectId)
 
   mutationTriggered = false
 }
@@ -85,9 +98,7 @@ const closeWebNotifications = () => {
 const runMarkAllRead = async () => {
   mutationTriggered = true
 
-  const ids = notificationList.value.map((notification) => notification.id)
-
-  await markAllRead(ids)
+  await markAllRead()
 
   mutationTriggered = false
 
@@ -124,64 +135,68 @@ const runClearAll = async () => {
   }
 }
 
-notificationsCountSubscription.watchOnResult(async (result) => {
+const isNewerThan = (notification: OnlineNotification, previous?: OnlineNotification) =>
+  !previous || getIdFromGraphQLId(notification.id) > getIdFromGraphQLId(previous.id)
+
+// The count covers the list window only, so it does not tell a new notification
+//   apart from an old one entering the window from below, and does not rise at
+//   all when a new one pushes an unseen entry out. The newest entry does.
+notificationsCountSubscription.onResult(async () => {
   if (!hasInitialCountRun) {
-    previousUnseenCount = result.onlineNotificationsCount.unseenCount
     hasInitialCountRun = true
     return
   }
 
-  if (mutationTriggered) {
-    previousUnseenCount = result.onlineNotificationsCount.unseenCount
-    return
-  }
+  if (mutationTriggered) return
+
+  const previousNewest = notificationList.value[0]
 
   const { data } = await refetch()
 
-  if (
-    permissionGranted.value &&
-    isSupported.value &&
-    data?.onlineNotifications &&
-    result.onlineNotificationsCount.unseenCount > previousUnseenCount
-  ) {
-    const notifications = edgesToArray(data.onlineNotifications)
-    if (!notifications) return
+  const notification = edgesToArray(data?.onlineNotifications)[0] as OnlineNotification | undefined
 
-    const notification = notifications[0] as OnlineNotification
-    const { message, link } = useActivityMessage(ref(notification))
-    const title = cleanupMarkup(message)
+  if (!notification || notification.seen || !isNewerThan(notification, previousNewest)) return
 
-    const webNotification = await show({
-      title,
-      icon: `/assets/images/logo.svg`,
-      tag: notification.id,
-      dir: 'auto',
-      silent: true,
-    })
+  // Overlapping updates refetch the same newest entry, so the alert is claimed
+  //   before anything awaits.
+  const notificationId = getIdFromGraphQLId(notification.id)
 
-    if (!webNotification) return
+  if (notificationId <= lastAlertedId) return
 
+  lastAlertedId = notificationId
+
+  if (isEnabled.value) play()
+
+  // The permission is requested centrally after login; without it, the
+  //   browser notification is skipped and only the badge and sound remain.
+  //   The same goes for a tab that is not the one showing them.
+  if (!permissionGranted.value || !isNotifyingTab.value) return
+
+  const { message, link } = useActivityMessage(ref(notification))
+  const title = cleanupMarkup(message)
+
+  const webNotification = await show({
+    title,
+    icon: `/assets/images/logo.svg`,
+    tag: notification.id,
+    dir: 'auto',
+    silent: true,
+  })
+
+  if (webNotification) {
     webNotificationList.set(notification.id, webNotification)
     webNotification.onclick = () => handleOpenWebNotification(notification, link)
   }
-
-  previousUnseenCount = result.onlineNotificationsCount.unseenCount
 })
 
-whenever(
-  unseenCount,
-  (newCount, oldCount) => {
-    if (isEnabled.value && oldCount !== undefined && newCount > oldCount) play()
-  },
-  { flush: 'post' },
-)
+// The tab that took over is in front and shows the badge itself.
+watch(isNotifyingTab, (notifying) => {
+  if (!notifying) closeWebNotifications()
+})
+
 const truncatedUnseenCount = computed(() =>
   unseenCount.value && unseenCount.value > 99 ? '99+' : unseenCount.value,
 )
-
-onMounted(() => {
-  if (isEnabled.value && !notificationPermission.value) ensurePermissions()
-})
 
 defineOptions({
   inheritAttrs: false,
@@ -194,6 +209,7 @@ defineOptions({
       id="app-online-notification"
       ref="popoverTarget"
       v-bind="$attrs"
+      :aria-keyshortcuts="keyboardShortcutAttribute"
       @show="toggle(true)"
     >
       <slot />

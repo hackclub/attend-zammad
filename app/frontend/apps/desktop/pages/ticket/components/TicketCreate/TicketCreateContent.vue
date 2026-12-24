@@ -1,40 +1,34 @@
 <!-- Copyright (C) 2012-2026 Zammad Foundation, https://zammad-foundation.org/ -->
 
 <script setup lang="ts">
-import { computed, markRaw, nextTick, reactive } from 'vue'
+import { computed, markRaw, reactive } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 
 import { EXTENSION_NAME as TEXT_TOOL_EXTENSION_NAME } from '#shared/components/Form/fields/FieldEditor/extensions/AiAssistantTextTools.ts'
 import Form from '#shared/components/Form/Form.vue'
 import type { FormSubmitData } from '#shared/components/Form/types.ts'
 import { useForm } from '#shared/components/Form/useForm.ts'
-import { getNodeByName } from '#shared/components/Form/utils.ts'
 import { useTicketCreate } from '#shared/entities/ticket/composables/useTicketCreate.ts'
 import { useTicketCreateArticleType } from '#shared/entities/ticket/composables/useTicketCreateArticleType.ts'
 import { useTicketFormOrganizationHandler } from '#shared/entities/ticket/composables/useTicketFormOrganizationHandler.ts'
 import type { TicketFormData } from '#shared/entities/ticket/types.ts'
 import { defineFormSchema } from '#shared/form/defineFormSchema.ts'
-import {
-  EnumFormUpdaterId,
-  EnumObjectManagerObjects,
-  type User,
-  type UserAddMutation,
-} from '#shared/graphql/types.ts'
+import { EnumFormUpdaterId, EnumObjectManagerObjects } from '#shared/graphql/types.ts'
 import { useApplicationStore } from '#shared/stores/application.ts'
 
 import CommonButton from '#desktop/components/CommonButton/CommonButton.vue'
 import CommonContentPanel from '#desktop/components/CommonContentPanel/CommonContentPanel.vue'
-import { useFieldCustomerOption } from '#desktop/components/Form/fields/FieldCustomer/useFieldCustomerOption.ts'
 import LayoutContent from '#desktop/components/layout/LayoutContent.vue'
 import { usePage } from '#desktop/composables/usePage.ts'
 import { useTicketCreateTitle } from '#desktop/entities/ticket/composables/useTicketCreateTitle.ts'
-import { useUserCreate } from '#desktop/entities/user/composables/useUserCreate.ts'
 import { useTaskbarTab } from '#desktop/entities/user/current/composables/useTaskbarTab.ts'
 import { useTaskbarTabContext } from '#desktop/entities/user/current/composables/useTaskbarTabContext.ts'
 import { useTaskbarTabDiscard } from '#desktop/entities/user/current/composables/useTaskbarTabDiscard.ts'
 import { useTaskbarTabStateUpdates } from '#desktop/entities/user/current/composables/useTaskbarTabStateUpdates.ts'
 
-import { useProvideTicketSidebar, useTicketSidebar } from '../../composables/useTicketSidebar.ts'
+import { useProvideTicketSidebar } from '../../composables/useProvideTicketSidebar.ts'
+import { useTicketCreateCustomer } from '../../composables/useTicketCreateCustomer.ts'
+import { useTicketSidebar } from '../../composables/useTicketSidebar.ts'
 import { TicketSidebarScreenType, type TicketSidebarContext } from '../../types/sidebar.ts'
 import TicketSidebar from '../TicketSidebar.vue'
 
@@ -80,26 +74,7 @@ const { createTicket, isTicketCustomer } = useTicketCreate(form, redirectAfterCr
 
 const defaultTitle = __('New ticket')
 
-const { openUserCreateFlyout } = useUserCreate()
-
-// FIXME: Try to sort out this mess!
-//   Instead of directly manipulating the form node, we should instead rely on a new helper from
-//   `useForm()`, as proposed in https://github.com/zammad/coordination-desktop-view/issues/597.
-const applyNewlyCreatedCustomer = async (data: unknown) => {
-  const user = (data as UserAddMutation).userAdd?.user as User
-  if (!user || !form.value?.formId) return
-
-  const customerNode = getNodeByName(form.value.formId, 'customer_id')
-  if (!customerNode) return
-
-  const { props } = customerNode
-
-  props.options = [...(props.options || []), useFieldCustomerOption(user)]
-
-  await nextTick()
-
-  customerNode.input(user.internalId, false)
-}
+const { createCustomerLink } = useTicketCreateCustomer(form)
 
 const formSchema = defineFormSchema([
   {
@@ -110,7 +85,7 @@ const formSchema = defineFormSchema([
         isLayout: true,
         element: 'h1',
         attrs: {
-          class: 'py-2.5 text-center text-xl font-medium leading-snug text-black dark:text-white',
+          class: 'py-2.5 text-center text-xl font-medium leading-snug text-contrast',
           ariaCurrent: 'page',
         },
         children: '$values.title || $t($defaultTitle)',
@@ -163,7 +138,7 @@ const formSchema = defineFormSchema([
           },
           {
             screen: 'create_top',
-            object: EnumObjectManagerObjects.Ticket,
+            entity: EnumObjectManagerObjects.Ticket,
           },
           // Because of the current field screen settings in the backend
           // seed we need to add this manually.
@@ -186,7 +161,7 @@ const formSchema = defineFormSchema([
           {
             name: 'body',
             screen: 'create_top',
-            object: EnumObjectManagerObjects.TicketArticle,
+            entity: EnumObjectManagerObjects.TicketArticle,
             required: true,
             props: {
               meta: {
@@ -256,13 +231,13 @@ const formSchema = defineFormSchema([
         children: [
           {
             screen: 'create_middle',
-            object: EnumObjectManagerObjects.Ticket,
+            entity: EnumObjectManagerObjects.Ticket,
           },
         ],
       },
       {
         screen: 'create_bottom',
-        object: EnumObjectManagerObjects.Ticket,
+        entity: EnumObjectManagerObjects.Ticket,
       },
     ],
   },
@@ -300,20 +275,11 @@ const changedFields = reactive({
   // directly in the schema definition, because it will lose the correct position in the form).
   customer_id: {
     props: {
-      link: '#',
-      linkLabel: __('Create new customer'),
-      linkIcon: 'user-add',
-      onLinkClick: (e: MouseEvent) => {
-        e.preventDefault()
-
-        openUserCreateFlyout({
-          title: __('Create new customer'),
-          onSuccess: applyNewlyCreatedCustomer,
-        })
-      },
-      // Ticket create accepts unknown customers — the typed-in email
-      // becomes a new customer user on submit.
+      ...createCustomerLink,
+      // Ticket create accepts unknown customers — the typed-in email address
+      // or phone number becomes a new customer user on submit.
       allowUnknownEmail: true,
+      allowUnknownPhone: true,
     },
   },
 })
@@ -393,7 +359,7 @@ const submitCreateTicket = async (event: FormSubmitData<TicketFormData>) => {
         :handlers="[useTicketFormOrganizationHandler()]"
         :change-fields="changedFields"
         :form-updater-additional-params="formUpdaterAdditionalParams"
-        use-object-attributes
+        use-entity-attributes
         form-class="flex flex-col gap-3 min-w-xs"
         @submit="submitCreateTicket($event as FormSubmitData<TicketFormData>)"
       />
@@ -406,7 +372,8 @@ const submitCreateTicket = async (event: FormSubmitData<TicketFormData>) => {
         <CommonButton
           v-if="isDirty"
           size="large"
-          variant="danger"
+          variant="tertiary"
+          prefix-icon="trash3"
           :disabled="isDisabled"
           @click="discardChanges"
           >{{ $t('Discard changes') }}</CommonButton

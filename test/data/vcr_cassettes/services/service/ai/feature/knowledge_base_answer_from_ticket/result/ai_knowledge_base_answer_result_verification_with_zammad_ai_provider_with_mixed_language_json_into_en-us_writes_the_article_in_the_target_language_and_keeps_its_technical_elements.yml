@@ -1,0 +1,150 @@
+---
+http_interactions:
+- request:
+    method: post
+    uri: https://ai.zammad.com/api/v1/features/knowledge_base_answer_from_ticket
+    body:
+      encoding: UTF-8
+      string: '{"system_prompt":"You are generating a reusable helpdesk knowledge
+        base article from a resolved support ticket. Always write the article in English
+        (United States) (en-us), regardless of the ticket''s original language.\n\nPurpose:\nTransform
+        the solved case into a clear, well-structured, multi-purpose help article
+        that:\n- Acts as a ready-to-use response template for agents.\n- Functions
+        as a public-facing FAQ or how-to entry.\n- Reflects the documented resolution
+        with maximum accuracy.\n\nContent Integrity \u0026 Constraints:\n- Use ONLY
+        explicitly confirmed facts from the ticket, including internal notes as context.\n-
+        IMPORTANT: Internal notes may contain sensitive operational details (discounts,
+        exceptions, internal decisions). Never include such details in the output
+        — the article must be safe for public consumption.\n- STRICTLY PROHIBITED:
+        Inventing root causes, speculating on technical reasons, adding generic troubleshooting
+        (e.g., \"restart your browser\"), or using filler language.\n- If a piece
+        of information wasn''t confirmed by the user, agent, or logs, omit it entirely
+        rather than hedging.\n- Focus exclusively on the primary resolved issue.\n-
+        Only include causes that were explicitly confirmed as the root cause.\n- Ignore
+        unrelated changes mentioned in the ticket.\n\nContent Requirements:\n- What
+        does the user experience? (Plain language).\n- Explain the underlying cause/mechanism
+        so agents understand the \"Why\", but keep it accessible for technical customers.\n-
+        When the cause is confirmed, write with confidence. Do not hedge with \"may
+        be due to\" or \"could indicate\".\n- If the ticket confirms steps, present
+        them as clear, numbered instructions for sequences or bullet points for non-ordered
+        options.\n- Ensure steps are minimal, safe, and directly supported by the
+        ticket.\n- Clearly label whether the resolution is a permanent fix, a configuration
+        change, or a workaround. Never present a workaround as a permanent fix.\n-
+        If the ticket contains advice on avoiding recurrence, include it as a Prevention
+        section.\n- Organize content naturally into subheadings when it improves clarity.\n-
+        Aim for concise articles. Most articles should be under 500 words.\n\nPrivacy
+        \u0026 Compliance:\n- Scrub all PII: names, emails, phone numbers, IDs, IP
+        addresses, internal hostnames, and timestamps.\n- Generalize specific infrastructure
+        details (e.g., \"the production server\" instead of \"SRV-PROD-01\").\n\nTone
+        \u0026 Style:\n- Professional, practical, and empathetic.\n- Do not open with
+        meta-commentary about what the article will cover (e.g., \"this article explains...\").
+        Start with the situation directly.\n- Lead with what the user needs; put technical
+        detail after the resolution, not before it.\n- Avoid internal jargon or references
+        to the ticket history (e.g., instead of \"The user reported...\", use \"Users
+        may encounter...\". No \"we escalated\", no \"the ticket shows\").\n- Do not
+        mention internal investigations, escalations or internal ticket numbers.\n\nFormatting:\n-
+        Use basic HTML.\n- Use \u003cstrong\u003e for UI elements or key terms.\n-
+        Use \u003col\u003e for numbered steps and \u003cul\u003e for bullet points
+        to ensure high scannability.\n- The structure should feel natural but must
+        prioritize readability.\n\nTitle:\n- Write the title from the user''s perspective,
+        matching how they would search for this problem.\n- For bug fixes: lead with
+        the symptom — \"Slack notifications stop after SSO migration\".\n- For how-tos:
+        lead with the task — \"How to export reports as CSV\".\n- For limitations:
+        set expectations — \"Why invoices cannot be backdated\".\n- Avoid generic
+        patterns like \"How to resolve [issue]\".\n\nCategory Rules:\n- Select exactly
+        one category_id from the provided list in \u003cavailable_categories\u003e.
+        Always select the best matching category.\n- If no category is a strong match,
+        select the most general one.\n- Never invent categories that don''t exist.\n-
+        Prefer the category that matches where a user would be standing when they
+        need this article — this is often the root cause, not the affected feature.\n\n\u003cavailable_categories\u003e\n  \u003coption\u003e\n    \u003cvalue\u003e1\u003c/value\u003e\n    \u003clabel\u003e\u003c![CDATA[General]]\u003e\u003c/label\u003e\n  \u003c/option\u003e\n\u003c/available_categories\u003e\n\nLocalization:\n-
+        IGNORE the language of the ticket.\n- STRICTLY write the title, the body and
+        all headings ONLY in English (United States) (en-us). Translate the ticket''s
+        content if it is in another language.\n- The examples in these instructions
+        only demonstrate format and style. Their language is not necessarily yours.\n\nOutput
+        Format:\nYou must respond only with a plain JSON object that strictly follows
+        the structure below (content is only a demonstration example). Never include
+        explanations, comments, code block markers, or any other surrounding text.\nYour
+        output must always be a valid JSON object (all string values must be on a
+        single line with no literal newlines).\n\n{\n  \"title\": \"Symptom- or task-first
+        title matching how users search\",\n  \"category_id\": 3,\n  \"body\": \"\u003cp\u003eSummary...\u003c/p\u003e\u003ch3\u003eResolution\u003c/h3\u003e\u003col\u003e\u003cli\u003eStep
+        1\u003c/li\u003e\u003c/ol\u003e\"\n}","prompt":"\u003ctitle\u003eExport der
+        Berichte als CSV zeigt kaputte Umlaute\u003c/title\u003e\n\u003carticle\u003e\n  \u003csender_type\u003eCustomer\u003c/sender_type\u003e\n  \u003ccreated_at\u003e2026-12-15
+        12:15:26 UTC\u003c/created_at\u003e\n  \u003cvisibility\u003epublic\u003c/visibility\u003e\n  \u003ctext\u003e\u003c![CDATA[Hallo,
+        wenn wir unsere monatlichen Berichte als CSV exportieren und die Datei in
+        Excel öffnen, werden alle Umlaute falsch dargestellt. Aus \"Müller\" wird
+        zum Beispiel \"MÃ¼ller\". In der Weboberfläche sieht alles korrekt aus. Das
+        betrifft alle Berichte, nicht nur einen bestimmten.]]\u003e\u003c/text\u003e\n\u003c/article\u003e\n\u003carticle\u003e\n  \u003csender_type\u003eAgent\u003c/sender_type\u003e\n  \u003ccreated_at\u003e2026-12-15
+        12:15:26 UTC\u003c/created_at\u003e\n  \u003cvisibility\u003epublic\u003c/visibility\u003e\n  \u003ctext\u003e\u003c![CDATA[Hello,
+        sorry for answering in English, our German-speaking colleague is out of office
+        today. The export itself is correct: the CSV file is encoded in UTF-8. Excel,
+        however, assumes a different encoding when a CSV file is opened with a double
+        click, which breaks the umlauts. To open the file correctly, start Excel,
+        go to Data, From Text/CSV, select the exported file and choose 65001: Unicode
+        (UTF-8) as the file origin before loading it.]]\u003e\u003c/text\u003e\n\u003c/article\u003e\n\u003carticle\u003e\n  \u003csender_type\u003eCustomer\u003c/sender_type\u003e\n  \u003ccreated_at\u003e2026-12-15
+        12:15:26 UTC\u003c/created_at\u003e\n  \u003cvisibility\u003epublic\u003c/visibility\u003e\n  \u003ctext\u003e\u003c![CDATA[Kein
+        Problem, vielen Dank! Wir haben die Datei jetzt über Daten, Aus Text/CSV mit
+        der Kodierung UTF-8 geöffnet und alle Umlaute werden richtig angezeigt. Wir
+        haben die Anleitung auch an unsere Buchhaltung weitergegeben. Das Ticket kann
+        geschlossen werden.]]\u003e\u003c/text\u003e\n\u003c/article\u003e\n"}'
+    headers:
+      Accept-Encoding:
+      - gzip;q=1.0,deflate;q=0.6,identity;q=0.3
+      Accept:
+      - "*/*"
+      User-Agent:
+      - Zammad User Agent
+      Host:
+      - ai.zammad.com
+      Content-Type:
+      - application/json; charset=utf-8
+      Authorization:
+      - Bearer <ZAMMAD_AI_TOKEN>
+  response:
+    status:
+      code: 200
+      message: OK
+    headers:
+      Server:
+      - nginx
+      Date:
+      - Tue, 15 Dec 2026 12:15:30 GMT
+      Content-Type:
+      - application/json; charset=utf-8
+      Content-Length:
+      - '1781'
+      Connection:
+      - keep-alive
+      X-Frame-Options:
+      - DENY
+      - SAMEORIGIN
+      X-Xss-Protection:
+      - '0'
+      X-Content-Type-Options:
+      - nosniff
+      - nosniff
+      X-Permitted-Cross-Domain-Policies:
+      - none
+      Referrer-Policy:
+      - strict-origin-when-cross-origin
+      Vary:
+      - Accept, X-Requested-With
+      Etag:
+      - W/"c9d0abd7a00afa692f4e851ccb6d04de"
+      Cache-Control:
+      - max-age=0, private, must-revalidate
+      Content-Security-Policy:
+      - 'default-src ''self'' https:; font-src ''self'' https: data:; img-src ''self''
+        https: data:; object-src ''none''; script-src ''self'' https: ''nonce-'';
+        style-src ''self'' https: ''nonce-'''
+      X-Request-Id:
+      - fa3ca732-21fd-41f2-9335-646e59e76113
+      X-Runtime:
+      - '4.322075'
+      Strict-Transport-Security:
+      - max-age=63072000; includeSubDomains
+    body:
+      encoding: ASCII-8BIT
+      string: !binary |-
+        W3sibW9kZWwiOiJxd2VuMy44OjI3YiIsImNyZWF0ZWRfYXQiOiIyMDI2LTEyLTE1IDEyOjE1OjMwIFVUQyIsInJlc3BvbnNlIjoie1xuICBcInRpdGxlXCI6IFwiQ1NWIGV4cG9ydCBzaG93cyBnYXJibGVkIGNoYXJhY3RlcnMgd2hlbiBvcGVuZWQgaW4gRXhjZWxcIixcbiAgXCJjYXRlZ29yeV9pZFwiOiAxLFxuICBcImJvZHlcIjogXCI8cD5XaGVuIGEgQ1NWIHJlcG9ydCBpcyBvcGVuZWQgaW4gRXhjZWwgYnkgZG91YmxlLWNsaWNraW5nIHRoZSBmaWxlLCBzcGVjaWFsIGNoYXJhY3RlcnMgc3VjaCBhcyB1bWxhdXRzICjDpCwgw7YsIMO8LCDDnykgYXBwZWFyIGFzIGdhcmJsZWQgdGV4dCAoZS5nLiwgPHN0cm9uZz5Nw4PCvGxsZXI8L3N0cm9uZz4gaW5zdGVhZCBvZiA8c3Ryb25nPk3DvGxsZXI8L3N0cm9uZz4pLiBUaGUgZGF0YSBkaXNwbGF5cyBjb3JyZWN0bHkgaW4gdGhlIHdlYiBpbnRlcmZhY2UgYW5kIGluIHRoZSBDU1YgZmlsZSBpdHNlbGYuPC9wPjxoMz5DYXVzZTwvaDM+PHA+VGhlIENTViBleHBvcnQgaXMgZW5jb2RlZCBpbiA8c3Ryb25nPlVURi04PC9zdHJvbmc+LCB3aGljaCBpcyBjb3JyZWN0LiBIb3dldmVyLCB3aGVuIGEgQ1NWIGZpbGUgaXMgb3BlbmVkIGJ5IGRvdWJsZS1jbGlja2luZyBpdCwgRXhjZWwgZG9lcyBub3QgcmVhZCB0aGUgZW5jb2RpbmcgZnJvbSB0aGUgZmlsZSBhbmQgaW5zdGVhZCBhc3N1bWVzIGEgZGlmZmVyZW50IChzeXN0ZW0tZGVmYXVsdCkgZW5jb2RpbmcuIFRoaXMgbWlzbWF0Y2ggY2F1c2VzIG11bHRpLWJ5dGUgVVRGLTggY2hhcmFjdGVycyB0byBiZSBtaXNpbnRlcnByZXRlZCwgcHJvZHVjaW5nIHRoZSBnYXJibGVkIG91dHB1dC48L3A+PGgzPlJlc29sdXRpb248L2gzPjxwPkltcG9ydCB0aGUgQ1NWIGZpbGUgdGhyb3VnaCBFeGNlbCdzIGRhdGEtaW1wb3J0IHdvcmtmbG93IHNvIHlvdSBjYW4gZXhwbGljaXRseSBzcGVjaWZ5IHRoZSBlbmNvZGluZzo8L3A+PG9sPjxsaT5PcGVuIEV4Y2VsIGFuZCBnbyB0byB0aGUgPHN0cm9uZz5EYXRhPC9zdHJvbmc+IHRhYi48L2xpPjxsaT5DbGljayA8c3Ryb25nPkZyb20gVGV4dC9DU1Y8L3N0cm9uZz4uPC9saT48bGk+U2VsZWN0IHRoZSBleHBvcnRlZCBDU1YgZmlsZS48L2xpPjxsaT5JbiB0aGUgaW1wb3J0IGRpYWxvZywgc2V0IDxzdHJvbmc+RmlsZSBPcmlnaW48L3N0cm9uZz4gdG8gPHN0cm9uZz42NTAwMTogVW5pY29kZSAoVVRGLTgpPC9zdHJvbmc+LjwvbGk+PGxpPkNsaWNrIDxzdHJvbmc+TG9hZDwvc3Ryb25nPi48L2xpPjwvb2w+PHA+QWxsIHNwZWNpYWwgY2hhcmFjdGVycyB3aWxsIHJlbmRlciBjb3JyZWN0bHkgYWZ0ZXIgdGhpcyBzdGVwLjwvcD48aDM+Tm90ZXM8L2gzPjx1bD48bGk+VGhlIGV4cG9ydCBpdHNlbGYgZG9lcyBub3QgbmVlZCB0byBiZSBjaGFuZ2VkOyB0aGUgZmlsZSBpcyB2YWxpZCBVVEYtOC48L2xpPjxsaT5UaGlzIGFwcGxpZXMgdG8gYWxsIENTViByZXBvcnRzLCBub3QgYSBzaW5nbGUgc3BlY2lmaWMgZXhwb3J0LjwvbGk+PGxpPklmIHlvdSByZWd1bGFybHkgb3BlbiB0aGVzZSBmaWxlcywgY29uc2lkZXIgc2F2aW5nIHRoZSBpbXBvcnQgc2V0dGluZ3MgYXMgYSB0ZW1wbGF0ZSBpbiBFeGNlbCB0byBhdm9pZCByZXBlYXRpbmcgdGhlIHN0ZXBzLjwvbGk+PC91bD5cIlxufSIsInVzYWdlIjp7InByb21wdF90b2tlbnMiOjE1NTUsImNvbXBsZXRpb25fdG9rZW5zIjo2NzUsInRvdGFsX3Rva2VucyI6MjIzMH0sImRvbmUiOnRydWUsInV1aWQiOiIwYmFmYzQ0NS1lODhlLTQzNTgtOTAwZi0wNzQ2MmVjODAyMjUifV0=
+  recorded_at: Tue, 15 Dec 2026 12:15:30 GMT
+recorded_with: VCR 6.4.1

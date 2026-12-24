@@ -4,6 +4,7 @@ import '#tests/graphql/builders/mocks.ts'
 
 import { flushPromises } from '@vue/test-utils'
 
+import { getByIconName } from '#tests/support/components/iconQueries.ts'
 import renderComponent, { getTestRouter } from '#tests/support/components/renderComponent.ts'
 
 import { EnumKnowledgeBaseVisibility } from '#shared/graphql/types.ts'
@@ -76,16 +77,33 @@ describe('KnowledgeBaseAnswerCard', () => {
     expect(wrapper.getByIconName('kb-internal')).toBeInTheDocument()
   })
 
-  it('warns when the answer has no translation in the browsed locale', async () => {
-    const wrapper = await renderCard({ translationMissing: true })
+  it('warns an editor when the answer has no translation in the browsed locale', async () => {
+    const wrapper = await renderCard({ translationMissing: true, canEdit: true })
 
     expect(wrapper.getByIconName('translate')).toBeInTheDocument()
     expect(wrapper.getByLabelText('No translation available for this locale')).toBeInTheDocument()
   })
 
-  it('shows no translation warning when a translation exists', async () => {
-    const wrapper = await renderCard({ translationMissing: false })
+  it('does not warn a user who may not edit the answer', async () => {
+    const wrapper = await renderCard({ translationMissing: true, canEdit: false })
 
     expect(wrapper.queryByIconName('translate')).not.toBeInTheDocument()
+  })
+
+  it('shows no translation warning when a translation exists', async () => {
+    const wrapper = await renderCard({ translationMissing: false, canEdit: true })
+
+    expect(wrapper.queryByIconName('translate')).not.toBeInTheDocument()
+  })
+
+  // Deleting asks first, so the menu item is not red.
+  it('offers deleting without the danger variant', async () => {
+    const wrapper = await renderCard({ canDelete: true })
+
+    await wrapper.events.click(wrapper.getByRole('button', { name: 'Answer actions' }))
+
+    const deleteItem = await wrapper.findByRole('button', { name: 'Delete answer' })
+
+    expect(getByIconName(deleteItem, 'trash3')).not.toHaveClass('text-red-500')
   })
 })

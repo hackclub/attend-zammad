@@ -1,10 +1,13 @@
 // Copyright (C) 2012-2026 Zammad Foundation, https://zammad-foundation.org/
 
+import type { KeyboardShortcutKey } from '#shared/composables/useKeyboardShortcut/types.ts'
+
 import {
   navigationGroups,
   type NavigationGroup,
 } from '#desktop/components/PageNavigation/navigationGroups.ts'
 
+import type { Component } from 'vue'
 import type { RouteRecordRaw } from 'vue-router'
 
 interface RouteModule {
@@ -23,6 +26,8 @@ export interface PageRoute {
     requiresAuth: boolean
     canAccess?: () => boolean
     navigationGroup?: string
+    navigationItemComponent?: Component
+    keyboardShortcut?: KeyboardShortcutKey
     [key: string]: unknown
   }
 }

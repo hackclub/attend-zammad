@@ -3,10 +3,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-import type { MatchedSelectOption, SelectOption } from '#shared/components/CommonSelect/types.ts'
+import type { SelectOption } from '#shared/components/CommonSelect/types.ts'
 import type { AutoCompleteOption } from '#shared/components/Form/fields/FieldAutocomplete/types'
 import { i18n } from '#shared/i18n.ts'
 import { useLocaleStore } from '#shared/stores/locale.ts'
+import { splitLabelByMatch } from '#shared/utils/labelMatching.ts'
 
 import type { CommonSelectOptionEmits, CommonSelectOptionProps } from './types.ts'
 
@@ -25,9 +26,12 @@ const label = computed(() => {
   const { option } = props
 
   if (props.noLabelTranslate && !option.labelPlaceholder)
-    return option.label || option.value.toString()
+    return option.label || i18n.t('%s (unknown)', option.value.toString())
 
-  return i18n.t(option.label, ...(option.labelPlaceholder || [])) || option.value.toString()
+  return (
+    i18n.t(option.label, ...(option.labelPlaceholder || [])) ||
+    i18n.t('%s (unknown)', option.value.toString())
+  )
 })
 
 const heading = computed(() => {
@@ -42,6 +46,15 @@ const heading = computed(() => {
   )
 })
 
+// Match the displayed label; option.match offsets drift when it's translated.
+const highlightedLabel = computed(() => splitLabelByMatch(label.value, props.filter))
+
+const matchHighlightClasses = computed(() =>
+  props.option.disabled
+    ? 'bg-blue-200 dark:bg-gray-300'
+    : 'bg-blue-600 dark:bg-blue-900 group-hover:bg-blue-800 group-hover:text-white',
+)
+
 const locale = useLocaleStore()
 </script>
 
@@ -55,7 +68,7 @@ const locale = useLocaleStore()
     tabindex="0"
     :aria-selected="selected"
     :aria-description="option.disabled ? $t('This item expands to show more options') : undefined"
-    class="group flex h-9 cursor-pointer items-center gap-1.5 self-stretch px-2.5 text-sm text-black outline-hidden focus-visible:shadow-[inset_0_0_0_1px_var(--color-blue-800)] dark:text-white"
+    class="group flex h-9 cursor-pointer items-center gap-1.5 self-stretch px-2.5 text-sm text-contrast outline-hidden focus-visible:shadow-[inset_0_0_0_1px_var(--color-blue-800)]"
     role="option"
     data-test-id="select-item"
     :data-value="option.value"
@@ -66,8 +79,7 @@ const locale = useLocaleStore()
     <CommonIcon
       v-if="multiple && !noSelectionIndicator"
       :class="{
-        'fill-gray-100 group-hover:fill-black dark:fill-neutral-400 dark:group-hover:fill-white':
-          !option.disabled,
+        'fill-normal group-hover:fill-black dark:group-hover:fill-white': !option.disabled,
         'fill-stone-200 group-hover:fill-white dark:fill-neutral-500': option.disabled,
       }"
       size="xs"
@@ -77,7 +89,7 @@ const locale = useLocaleStore()
     />
     <CommonIcon
       v-else-if="!noSelectionIndicator"
-      class="shrink-0 fill-gray-100 group-hover:fill-black dark:fill-neutral-400 dark:group-hover:fill-white"
+      class="shrink-0 fill-normal group-hover:fill-black dark:group-hover:fill-white"
       :class="{
         invisible: !selected,
         'fill-stone-200 group-hover:fill-white dark:fill-neutral-500': option.disabled,
@@ -95,25 +107,27 @@ const locale = useLocaleStore()
         'fill-stone-200 group-hover:fill-white dark:fill-neutral-500': option.disabled,
       }"
       decorative
-      class="shrink-0 fill-gray-100 group-hover:fill-black dark:fill-neutral-400 dark:group-hover:fill-white"
+      class="shrink-0 fill-normal group-hover:fill-black dark:group-hover:fill-white"
     />
     <div v-if="filter" v-tooltip="label + (heading ? ` – ${heading}` : '')" class="grow truncate">
-      <!-- eslint-disable vue/no-v-html -->
       <span
         :class="{
           'text-stone-200 dark:text-neutral-500':
-            option.disabled && !(option as AutoCompleteOption).children?.length,
-          'text-gray-100 dark:text-neutral-400':
-            option.disabled && (option as AutoCompleteOption).children?.length,
+            option.disabled && !(option as AutoCompleteOption).hasChildren,
+          'text-normal': option.disabled && (option as AutoCompleteOption).hasChildren,
           'group-hover:text-white': option.disabled,
         }"
-        v-html="(option as MatchedSelectOption).matchedLabel"
-      />
+        >{{ highlightedLabel.before
+        }}<span v-if="highlightedLabel.matched" :class="matchHighlightClasses">{{
+          highlightedLabel.matched
+        }}</span
+        >{{ highlightedLabel.after }}</span
+      >
       <span
         v-if="heading"
-        class="text-stone-200 dark:text-neutral-500"
+        class="text-muted"
         :class="{
-          'group-hover:text-black group-hover:dark:text-white': !option.disabled,
+          'group-hover:text-contrast': !option.disabled,
           'group-hover:text-white': option.disabled,
         }"
         >&nbsp;– {{ heading }}</span
@@ -130,16 +144,16 @@ const locale = useLocaleStore()
       {{ label }}
       <span
         v-if="heading"
-        class="text-stone-200 dark:text-neutral-500"
+        class="text-muted"
         :class="{
-          'group-hover:text-black group-hover:dark:text-white': !option.disabled,
+          'group-hover:text-contrast': !option.disabled,
           'group-hover:text-white': option.disabled,
         }"
         >– {{ heading }}</span
       >
     </span>
     <div
-      v-if="(option as AutoCompleteOption).children?.length"
+      v-if="(option as AutoCompleteOption).hasChildren"
       class="group/nav -me-2 shrink-0 flex-nowrap items-center justify-center gap-x-2.5 rounded-[5px] p-2.5"
       :aria-label="$t('Has submenu')"
       role="presentation"

@@ -3,10 +3,12 @@
 class UsersController < ApplicationController
   include ChecksUserAttributesByCurrentUserPermission
   include CanPaginate
+  include CanThrottle
 
-  prepend_before_action -> { authorize! }, only: %i[import_example import_start search history unlock]
+  prepend_before_action -> { authorize! }, only: %i[import_example import_start search history unlock other_sessions other_sessions_terminate]
   prepend_before_action :authentication_check, except: %i[create password_reset_send password_reset_verify image email_verify email_verify_send admin_password_auth_send admin_password_auth_verify]
   prepend_before_action :authentication_check_only, only: %i[create]
+  before_action -> { throttle!(limit: 10, period: 1.minute, by_identifier: current_user.login) }, only: %i[other_sessions other_sessions_terminate]
 
   # @path       [GET] /users
   #
@@ -59,7 +61,7 @@ class UsersController < ApplicationController
   # @response_message 200 [User] User record matching the requested identifier.
   # @response_message 403        Forbidden / Invalid session.
   def show
-    user = User.find(params[:id])
+    user = User.find(params.expect(:id))
     authorize!(user)
 
     if response_expand?
@@ -108,7 +110,7 @@ class UsersController < ApplicationController
   # @response_message 200 [User] Updated User record.
   # @response_message 403        Forbidden / Invalid session.
   def update
-    user = User.find(params[:id])
+    user = User.find(params.expect(:id))
     authorize!(user)
 
     # permission check
@@ -127,6 +129,8 @@ class UsersController < ApplicationController
 
       user.update!(clean_params)
     end
+
+    model_search_index_update(user)
 
     Service::User::NotifyPasswordChange.with_current_user(current_user).execute(user: user)
 
@@ -161,7 +165,7 @@ class UsersController < ApplicationController
   # @response_message 200 User successfully deleted.
   # @response_message 403 Forbidden / Invalid session.
   def destroy
-    user = User.find(params[:id])
+    user = User.find(params.expect(:id))
     authorize!(user)
 
     model_references_check(User, params)
@@ -238,7 +242,7 @@ class UsersController < ApplicationController
   # @response_message 403           Forbidden / Invalid session.
   def history
     # get user data
-    user = User.find(params[:id])
+    user = User.find(params.expect(:id))
 
     # get history of user
     render json: user.history_get(true)
@@ -254,7 +258,7 @@ class UsersController < ApplicationController
   # @response_message 200 Unlocked User record.
   # @response_message 403 Forbidden / Invalid session.
   def unlock
-    user = User.find(params[:id])
+    user = User.find(params.expect(:id))
 
     user.with_lock do
       user.update!(login_failed: 0)
@@ -286,8 +290,6 @@ curl http://localhost/api/v1/users/email_verify -v -u #{login}:#{password} -H "C
     raise Exceptions::UnprocessableContent, __('No token!') if !params[:token]
 
     user = Service::User::SignupVerify.with_current_user(false).execute(token: params[:token])
-
-    current_user_set(user) if user
 
     msg = user ? { message: 'ok', user_email: user.email } : { message: 'failed' }
 
@@ -519,6 +521,60 @@ curl http://localhost/api/v1/users/password_change -v -u #{login}:#{password} -H
     render json: { message: 'ok', user_login: current_user.login }, status: :ok
   end
 
+=begin
+
+Resource:
+GET /api/v1/users/other_sessions
+
+Response:
+[
+  {
+    "last_active_at": "2026-12-01T10:00:00.000Z",
+    "browser": "Firefox",
+    "os": "Mac",
+    "location": "Germany, Berlin"
+  }
+]
+
+Test:
+curl http://localhost/api/v1/users/other_sessions -v -u #{login}:#{password}
+
+=end
+
+  def other_sessions
+    sessions = Service::User::OtherSession::List
+      .with_current_user(current_user)
+      .execute(current_session_id: session.id.private_id)
+
+    render json: sessions, status: :ok
+  end
+
+=begin
+
+Resource:
+DELETE /api/v1/users/other_sessions
+
+Ends the other sessions of the current user.
+Called without a browser session (basic auth, token, OAuth), it ends all sessions of the user.
+
+Response:
+{
+  :message => 'ok'
+}
+
+Test:
+curl http://localhost/api/v1/users/other_sessions -v -u #{login}:#{password} -X DELETE
+
+=end
+
+  def other_sessions_terminate
+    Service::User::OtherSession::Terminate
+      .with_current_user(current_user)
+      .execute(current_session_id: session.id.private_id)
+
+    render json: { message: 'ok' }, status: :ok
+  end
+
   def password_check
     raise Exceptions::UnprocessableContent, __("The required parameter 'password' is missing.") if params[:password].blank?
 
@@ -577,7 +633,7 @@ curl http://localhost/api/v1/users/preferences_reset -v -u #{login}:#{password} 
 =end
 
   def preferences_notifications_reset
-    User.reset_notifications_preferences!(current_user)
+    User.reset_personal_notifications_preferences!(current_user)
 
     render json: { message: 'ok' }, status: :ok
   end
@@ -790,7 +846,7 @@ curl http://localhost/api/v1/users/avatar -v -u #{login}:#{password} -H "Content
   def import_start
     string = params[:data]
     if string.blank? && params[:file].present?
-      string = params[:file].read.force_encoding('utf-8')
+      string = params.expect(:file).read.force_encoding('utf-8')
     end
     raise Exceptions::UnprocessableContent, __('No source data submitted!') if string.blank?
 
@@ -806,7 +862,7 @@ curl http://localhost/api/v1/users/avatar -v -u #{login}:#{password} -H "Content
   end
 
   def two_factor_enabled_authentication_methods
-    user = User.find(params[:id])
+    user = User.find(params.expect(:id))
 
     render json: { methods: user.two_factor_enabled_authentication_methods }, status: :ok
   end
@@ -841,6 +897,8 @@ curl http://localhost/api/v1/users/avatar -v -u #{login}:#{password} -H "Content
     user.associations_from_param(params)
 
     user.save!
+
+    model_search_index_update(user)
 
     if params[:invite].present?
       token = Token.create(action: 'PasswordReset', user_id: user.id)
