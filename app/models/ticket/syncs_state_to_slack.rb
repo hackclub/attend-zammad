@@ -8,13 +8,15 @@ module Ticket::SyncsStateToSlack
     # Replaces the usual announcement: 'none', 'stale' or the URL of the GitHub issue that was closed.
     attr_accessor :slack_announcement
 
-    after_update :ticket_note_state_change_for_slack
-    after_commit :ticket_sync_state_to_slack, on: :update
+    after_update :ticket_sync_state_to_slack
   end
 
   private
 
-  def ticket_note_state_change_for_slack
+  # The job is tied to the transaction, not to this instance: when the same ticket is saved again through
+  # another instance in the same transaction, as an article does with its ticket when an agent answers
+  # and closes at once, Rails runs after_commit only on the instance saved last.
+  def ticket_sync_state_to_slack
     return if !saved_change_to_state_id? || Setting.get('import_mode')
     return if preferences.dig(:slack, :thread_ts).blank?
 
@@ -23,15 +25,8 @@ module Ticket::SyncsStateToSlack
     is_closed  = closed_ids.include?(state_id)
     return if was_closed == is_closed
 
-    @slack_state_change = [is_closed ? 'resolved' : 'reopened', updated_by_id, slack_announcement]
-  end
+    change = [id, is_closed ? 'resolved' : 'reopened', updated_by_id, slack_announcement]
 
-  def ticket_sync_state_to_slack
-    return if !@slack_state_change
-
-    change              = @slack_state_change
-    @slack_state_change = nil
-
-    SlackTicketStateJob.perform_later(id, *change)
+    self.class.current_transaction.after_commit { SlackTicketStateJob.perform_later(*change) }
   end
 end
