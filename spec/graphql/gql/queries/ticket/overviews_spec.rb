@@ -68,7 +68,7 @@ RSpec.describe Gql::Queries::Ticket::Overviews, type: :graphql do
 
       it 'has view and order columns' do
         expect(gql.result.data.first).to include(
-          'viewColumnsRaw' => match_array(%w[title customer_id group_id created_at]),
+          'viewColumnsRaw' => match_array(%w[title customer_id source group_id created_at]),
           'viewColumns'    => include({ 'key' => 'title', 'value' => 'Title' }),
           'orderColumns'   => include({ 'key' => 'created_at', 'value' => 'Created at' }),
         )

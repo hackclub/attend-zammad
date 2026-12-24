@@ -198,6 +198,7 @@ RSpec.describe SystemReport, current_user_id: 1, type: :model do
           'idoit_integration',
           'gitlab_integration',
           'github_integration',
+          'attend_integration',
           '0100_trigger',
           '0100_notification',
           '1000_signature_detection',

@@ -358,6 +358,19 @@ RSpec.describe Gql::Queries::ObjectManager::FrontendAttributes, type: :graphql d
               'isInternal' => true,
             },
             {
+              'name'       => 'source',
+              'display'    => 'Source',
+              'dataType'   => 'input',
+              'dataOption' => {
+                'type'      => 'text',
+                'readonly'  => 1,
+                'null'      => true,
+                'maxlength' => 250,
+                'translate' => true,
+              },
+              'isInternal' => true,
+            },
+            {
               'name'       => 'organization_id',
               'display'    => 'Organization',
               'dataType'   => 'autocompletion_ajax_customer_organization',
@@ -536,6 +549,19 @@ RSpec.describe Gql::Queries::ObjectManager::FrontendAttributes, type: :graphql d
                 'placeholder'    => 'Enter Person or Organization/Company',
                 'relation'       => 'User',
                 'translate'      => false
+              },
+              'isInternal' => true,
+            },
+            {
+              'name'       => 'source',
+              'display'    => 'Source',
+              'dataType'   => 'input',
+              'dataOption' => {
+                'type'      => 'text',
+                'readonly'  => 1,
+                'null'      => true,
+                'maxlength' => 250,
+                'translate' => true,
               },
               'isInternal' => true,
             },
