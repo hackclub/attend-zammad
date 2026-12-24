@@ -56,6 +56,18 @@
       <p class="help-text"><%- @T('Optional. The members of this channel can use the shortcuts, even without an account here.') %></p>
     </div>
   </div>
+  <h2><%- @T('Group channels') %></h2>
+  <p class="help-text"><%- @T('Optional. New tickets of a group, and tickets moved to it, are announced in its channel with their title and a link, from any source.') %></p>
+  <% for group in @groups: %>
+  <div class="input form-group">
+    <div class="formGroup-label">
+      <label for="group_channel_ids_<%= group.id %>"><%= group.displayName() %></label>
+    </div>
+    <div class="controls">
+      <input id="group_channel_ids_<%= group.id %>" type="text" name="group_channel_ids::<%= group.id %>" value="<%= @options.group_channel_ids?[group.id] %>" class="form-control" placeholder="C0123456789" autocomplete="off">
+    </div>
+  </div>
+  <% end %>
   <h2><%- @T('Settings') %></h2>
   <div class="input form-group">
     <div class="formGroup-label">
