@@ -56,11 +56,20 @@ RSpec.describe Attend::Client do
     expect { client.verify! }.to raise_error(described_class::Error)
   end
 
+  it 'only takes an encrypted endpoint in production', :aggregate_failures do
+    allow(Rails.env).to receive(:production?).and_return(true)
+
+    %w[http://attend.example.com https://attend.example.com/path https://user@attend.example.com https://attend.example.com?].each do |endpoint|
+      expect { described_class.new({ 'endpoint' => endpoint, 'api_token' => 'x' }) }.to raise_error(described_class::Error, include('https://'))
+    end
+    expect { client }.not_to raise_error
+  end
+
   it 'escapes what goes into a link' do
     expect(client.registration_url('jolly land', '../x')).to eq('https://attend.example.com/admin/events/jolly%20land/participants/..%2Fx')
   end
 
   it 'refuses an endpoint that is not a plain origin' do
-    expect { described_class.new(endpoint: 'attend.example.com') }.to raise_error(described_class::Error, include('https://'))
+    expect { described_class.new({ 'endpoint' => 'attend.example.com', 'api_token' => 'x' }) }.to raise_error(described_class::Error, include('https://'))
   end
 end

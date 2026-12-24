@@ -6,9 +6,10 @@ class Integration::AttendController < ApplicationController
   SENSITIVE_FIELDS = [:api_token].freeze
 
   def verify
-    config = unmask_sensitive_params(params, Setting.get('attend_config'))
+    config = unmask_sensitive_params(params, Setting.get('attend_config')).slice(:endpoint, :api_token)
+    raise Attend::Client::Error, __('Enter the API token for the new endpoint, the saved one is only sent to the endpoint it was saved with.') if Attend::Client.token_of_other_endpoint?(config)
 
-    Attend::Client.new(endpoint: config[:endpoint], api_token: config[:api_token]).verify!
+    Attend::Client.new(config).verify!
 
     render json: { result: 'ok' }
   rescue Attend::Client::Error => e
@@ -30,17 +31,16 @@ class Integration::AttendController < ApplicationController
       raise Exceptions::UnprocessableContent, __('Nobody in Attend matches that.')
     end
 
-    change_added(ticket, identifiers) { |known, values| known | values }
+    Attend::AddedIdentifier.add(ticket, identifiers)
     render_people(ticket)
   rescue Attend::Client::Error => e
     render json: { result: 'failed', message: e.message }
   end
 
   def remove
-    ticket      = find_ticket(:agent_update_access?)
-    identifiers = %i[emails slack_ids registration_ids].index_with { Array(params[:matched_by]).map(&:to_s) }
+    ticket = find_ticket(:agent_update_access?)
 
-    change_added(ticket, identifiers) { |known, values| known - values }
+    Attend::AddedIdentifier.where(ticket:, value: Array(params[:matched_by]).map(&:to_s)).destroy_all
     render_people(ticket)
   end
 
@@ -56,14 +56,5 @@ class Integration::AttendController < ApplicationController
     render json: { result: 'ok', people: Attend::TicketPeople.new(ticket).list }
   rescue Attend::Client::Error => e
     render json: { result: 'failed', message: e.message }
-  end
-
-  def change_added(ticket, identifiers)
-    ticket.with_lock do
-      data = (ticket.preferences[:attend] || {}).to_h.symbolize_keys
-      identifiers.each { |type, values| data[:"added_#{type}"] = yield(Array(data[:"added_#{type}"]), values) }
-      ticket.preferences[:attend] = data
-      ticket.save!
-    end
   end
 end

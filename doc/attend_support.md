@@ -58,6 +58,7 @@ Good to know:
 
 1. Create an API token in Attend with the scopes `support:read` and `support:people`.
 2. In Zammad, open _System → Integrations → Attend_, enter it and turn the integration on.
+   The token is only ever sent to the endpoint it was saved with, so another endpoint needs its own token.
 
 Zammad asks Attend when an agent opens the tab, and stores none of the answer. Attend logs whose details were shown.
 Health and safeguarding details are never shown, only whether there are any, with a link to Attend.

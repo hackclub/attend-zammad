@@ -1570,6 +1570,7 @@ RSpec.describe Ticket, type: :model do
           'Ticket::SharedDraftZoom' => { 'ticket_id' => 0 },
           'Checklist::Item'         => { 'ticket_id' => 1 },
           'Ticket::DailyEventLock'  => { 'ticket_id' => 0 },
+          'Attend::AddedIdentifier' => { 'ticket_id' => 0 },
         }
 
         ticket         = create(:ticket)

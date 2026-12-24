@@ -22,13 +22,22 @@ class Attend::Client
     Setting.get('attend_integration').present? && Setting.get('attend_config')&.dig('api_token').present?
   end
 
-  def initialize(endpoint: nil, api_token: nil)
-    config = Setting.get('attend_config') || {}
+  def self.endpoint_of(config)
+    (config&.dig('endpoint').presence || DEFAULT_ENDPOINT).chomp('/')
+  end
 
-    @endpoint  = (endpoint.presence || config['endpoint'].presence || DEFAULT_ENDPOINT).chomp('/')
-    @api_token = api_token.presence || config['api_token']
+  # Whoever may change the settings must not get to see the saved token by sending it to a server of their own.
+  def self.token_of_other_endpoint?(config, saved = Setting.get('attend_config'))
+    token = saved&.dig('api_token')
 
-    raise Error, __('The Attend endpoint has to start with https:// or http://.') if !@endpoint.match?(%r{\Ahttps?://[^/]+\z}i)
+    token.present? && config['api_token'] == token && endpoint_of(config) != endpoint_of(saved)
+  end
+
+  def initialize(config = Setting.get('attend_config'))
+    @endpoint  = self.class.endpoint_of(config)
+    @api_token = config&.dig('api_token')
+
+    raise Error, __('The Attend endpoint has to be the start of an address with https://, without a path.') if !@endpoint.match?(endpoint_pattern)
     raise Error, __('The Attend API token is missing.') if @api_token.blank?
   end
 
@@ -64,6 +73,11 @@ class Attend::Client
   end
 
   private
+
+  # The token and personal data only travel encrypted, but a local Attend has no certificate.
+  def endpoint_pattern
+    Rails.env.production? ? %r{\Ahttps://[^/?#@]+\z}i : %r{\Ahttps?://[^/?#@]+\z}i
+  end
 
   def get(path, params)
     handle path, UserAgent.get(url(path), params, options)

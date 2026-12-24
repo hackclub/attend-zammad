@@ -20,6 +20,12 @@ class ChannelsSlackController < ApplicationController
     head :ok
   end
 
+  # What people write must not end up in the log.
+  def process_action(*)
+    request.set_header('action_dispatch.parameter_filter', [%r{.}])
+    super
+  end
+
   private
 
   # https://docs.slack.dev/authentication/verifying-requests-from-slack

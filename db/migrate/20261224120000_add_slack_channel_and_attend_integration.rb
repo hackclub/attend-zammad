@@ -8,6 +8,7 @@ class AddSlackChannelAndAttendIntegration < ActiveRecord::Migration[8.1]
     add_channel
     add_scheduler
     add_attend_settings
+    add_attend_identifiers
     add_ticket_source
   end
 
@@ -74,11 +75,22 @@ class AddSlackChannelAndAttendIntegration < ActiveRecord::Migration[8.1]
       options:     {},
       state:       {},
       preferences: {
-        prio:       2,
-        permission: ['admin.integration'],
+        prio:        2,
+        permission:  ['admin.integration'],
+        validations: ['Setting::Validation::AttendConfig'],
       },
       frontend:    false,
     )
+  end
+
+  def add_attend_identifiers
+    create_table :attend_added_identifiers, id: :integer do |t|
+      t.references :ticket, null: false, type: :integer, index: false, foreign_key: { on_delete: :cascade }
+      t.string     :kind,   null: false, limit: 50
+      t.string     :value,  null: false, limit: 250
+      t.timestamps precision: 3, null: false
+    end
+    add_index :attend_added_identifiers, %i[ticket_id kind value], unique: true
   end
 
   def add_ticket_source

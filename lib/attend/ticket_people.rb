@@ -61,12 +61,9 @@ class Attend::TicketPeople
 
   # Added by an agent, or chosen by the customer on Slack.
   def collect_added
-    data = ticket.preferences[:attend] || {}
+    Attend::AddedIdentifier.where(ticket:).reorder(:id).each { |added| note(added.kind.to_sym, added.value, :added) }
 
-    { emails: data[:added_emails], slack_ids: data[:added_slack_ids], registration_ids: data[:added_registration_ids] }.each do |type, values|
-      Array(values).each { |value| note(type, value, :added) }
-    end
-    Array(data[:registration_ids]).each { |id| note(:registration_ids, id, :linked) }
+    Array(ticket.preferences.dig(:attend, :registration_ids)).each { |id| note(:registration_ids, id, :linked) }
   end
 
   def collect_conversation

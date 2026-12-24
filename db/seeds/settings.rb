@@ -5474,8 +5474,9 @@ Setting.create_if_not_exists(
   options:     {},
   state:       {},
   preferences: {
-    prio:       2,
-    permission: ['admin.integration'],
+    prio:        2,
+    permission:  ['admin.integration'],
+    validations: ['Setting::Validation::AttendConfig'],
   },
   frontend:    false,
 )

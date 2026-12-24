@@ -32,6 +32,18 @@ RSpec.describe 'Slack webhook', performs_jobs: true, type: :request do
       .to have_enqueued_job(SlackInteractionJob).with(channel.id, click.except(:token).deep_stringify_keys)
   end
 
+  it 'keeps what people write out of the log', :aggregate_failures do
+    written = StringIO.new
+    allow(ActionController::Base).to receive(:logger).and_return(ActiveSupport::Logger.new(written))
+
+    deliver(event.deep_merge(event: { text: 'My secret question' }).to_json)
+    deliver("payload=#{CGI.escape({ type: 'block_actions', message: { text: 'My secret question' } }.to_json)}", content_type: 'application/x-www-form-urlencoded')
+
+    expect(written.string.scan('ChannelsSlackController#webhook').size).to eq(2)
+    expect(written.string).not_to include('secret question')
+    expect([SlackEventJob, SlackInteractionJob]).to all(have_attributes(log_arguments?: false))
+  end
+
   it 'ignores other events' do
     expect { deliver(event.merge(event: { type: 'reaction_added' }).to_json) }.not_to have_enqueued_job(SlackEventJob)
   end

@@ -12,6 +12,7 @@ RSpec.describe AddSlackChannelAndAttendIntegration, db_strategy: :reset, type: :
     Setting.where(name: %w[attend_integration attend_config]).destroy_all
     attribute.destroy
     ActiveRecord::Migration.remove_column :tickets, :source
+    ActiveRecord::Migration.drop_table :attend_added_identifiers
     Ticket.reset_column_information
   end
 
@@ -24,6 +25,8 @@ RSpec.describe AddSlackChannelAndAttendIntegration, db_strategy: :reset, type: :
     expect(Setting.get('attend_integration')).to be(false)
     expect(Setting.get('attend_config')).to eq({})
     expect(Ticket.column_names).to include('source')
+    expect(ActiveRecord::Base.connection).to be_index_exists(:attend_added_identifiers, %i[ticket_id kind value], unique: true)
+    expect { Attend::AddedIdentifier.add(create(:ticket), { emails: ['kid@example.com'] }) }.to change(Attend::AddedIdentifier, :count).by(1)
     expect(ObjectManager::Attribute.for_object('Ticket').find_by(name: 'source')).to have_attributes(data_type: 'input', editable: false)
   end
 end
