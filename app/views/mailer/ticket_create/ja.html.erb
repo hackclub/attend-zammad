@@ -1,5 +1,8 @@
 新規チケット (#{ticket.title})
 
+<div style="margin-bottom: 16px;">
+  <a href="#{config.http_type}://#{config.fqdn}/#ticket/zoom/#{ticket.id}" target="zammad_app" style="display: inline-block; padding: 10px 20px; background-color: #1f6feb; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: bold;">これを #{config.product_name} で表示</a>
+</div>
 <div>#{recipient.firstname} 様、</div>
 <br>
 <div>「<b>#{current_user.longname}</b>」によって、新しいチケット（#{ticket.title}）が作成されました。</div>
@@ -18,7 +21,3 @@
   </blockquote>
   </div>
 <% end %>
-<br>
-<div>
-  <a href="#{config.http_type}://#{config.fqdn}/#ticket/zoom/#{ticket.id}" target="zammad_app">これを #{config.product_name} で表示</a>
-</div>

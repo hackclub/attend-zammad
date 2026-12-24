@@ -1,5 +1,8 @@
 Nuevo ticket (#{ticket.title})
 
+<div style="margin-bottom: 16px;">
+  <a href="#{config.http_type}://#{config.fqdn}/#ticket/zoom/#{ticket.id}" target="zammad_app" style="display: inline-block; padding: 10px 20px; background-color: #1f6feb; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: bold;">Ver en #{config.product_name}</a>
+</div>
 <div>Buenos días, #{recipient.firstname}:</div>
 <br>
 <div>Se ha creado un nuevo ticket (#{ticket.title}) por "<b>#{current_user.longname}</b>".</div>
@@ -18,7 +21,3 @@ Estado: #{t(ticket.state.name)}<br>
   </blockquote>
   </div>
 <% end %>
-<br>
-<div>
-  <a href="#{config.http_type}://#{config.fqdn}/#ticket/zoom/#{ticket.id}" target="zammad_app">Ver en #{config.product_name}</a>
-</div>
