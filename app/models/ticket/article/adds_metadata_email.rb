@@ -40,7 +40,15 @@ module Ticket::Article::AddsMetadataEmail
   end
 
   def metadata_email_process_subject
-    self.subject = ticket.subject_clean subject.presence || ticket.title
+    self.subject = ticket.subject_clean subject.presence || replied_article_subject || ticket.title
+  end
+
+  # Mail clients such as Gmail only thread a reply whose subject matches the original,
+  # so a reply keeps the subject of the email it answers, even after the ticket is renamed.
+  def replied_article_subject
+    return if in_reply_to.blank?
+
+    ticket.articles.where(message_id: in_reply_to).where.not(subject: [nil, '']).pick(:subject)
   end
 
   def metadata_email_process_message_id
