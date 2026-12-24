@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Runs all processes of Zammad in one container, for hosts where one deployment is one container.
+# It takes the same environment variables as docker-entrypoint. When a process ends, all of them do,
+# so that the container is started again.
+
+set -o errexit
+
+entrypoint="$(dirname "$0")/docker-entrypoint"
+
+export ZAMMAD_RAILSSERVER_HOST=127.0.0.1
+export ZAMMAD_WEBSOCKET_HOST=127.0.0.1
+
+"$entrypoint" zammad-init
+
+pids=()
+for role in zammad-railsserver zammad-websocket zammad-scheduler zammad-nginx; do
+  "$entrypoint" "$role" &
+  pids+=($!)
+done
+
+stop() {
+  trap - TERM INT
+  kill "${pids[@]}" 2> /dev/null || true
+  wait
+}
+trap 'stop; exit 0' TERM INT
+
+status=0
+wait -n || status=$?
+echo "a process ended with status ${status}, stopping the others..."
+stop
+exit $((status == 0 ? 1 : status))
