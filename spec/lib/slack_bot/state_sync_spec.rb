@@ -46,6 +46,20 @@ RSpec.describe SlackBot::StateSync, performs_jobs: true do
     end
   end
 
+  # The article saves its ticket again through another instance, which is the one Rails runs after_commit on.
+  it 'says so when an agent answers and closes in one go', :aggregate_failures do
+    UserInfo.with_user_id(agent.id) do
+      Transaction.execute do
+        ticket.reload.update!(state: Ticket::State.lookup(name: 'closed'))
+        create(:ticket_article, ticket_id: ticket.id, sender_name: 'Agent', type_name: 'note', internal: false, body: 'Done!')
+      end
+    end
+    run_jobs
+
+    expect(slack.posts(help_channel).map { |post| post[:text] }).to include(include('resolved'))
+    expect(slack.reactions).to eq([[help_channel, message[:ts], 'white_check_mark']])
+  end
+
   it 'mentions an agent who is linked to Slack' do
     create(:authorization, provider: 'slack', uid: robin, user: agent)
     change_state('closed')
