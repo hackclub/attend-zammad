@@ -1,5 +1,8 @@
 Új jegy (#{ticket.title})
 
+<div style="margin-bottom: 16px;">
+  <a href="#{config.http_type}://#{config.fqdn}/#ticket/zoom/#{ticket.id}" target="zammad_app" style="display: inline-block; padding: 10px 20px; background-color: #1f6feb; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: bold;">Nézze meg itt: #{config.product_name}</a>
+</div>
 <div>Kedves #{recipient.firstname}!</div>
 <br>
 <div>„<b>#{current_user.longname}</b>” új jegyet (#{ticket.title}) hozott létre.</div>
@@ -18,7 +21,3 @@ Tulajdonos: #{ticket.owner.fullname}<br>
   </blockquote>
   </div>
 <% end %>
-<br>
-<div>
-  <a href="#{config.http_type}://#{config.fqdn}/#ticket/zoom/#{ticket.id}" target="zammad_app">Nézze meg itt: #{config.product_name}</a>
-</div>

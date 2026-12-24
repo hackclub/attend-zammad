@@ -1,5 +1,8 @@
 새 티켓 (#{ticket.title})
 
+<div style="margin-bottom: 16px;">
+  <a href="#{config.http_type}://#{config.fqdn}/#ticket/zoom/#{ticket.id}" target="zammad_app" style="display: inline-block; padding: 10px 20px; background-color: #1f6feb; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: bold;">#{config.product_name}에서 보기</a>
+</div>
 <div>안녕하세요 #{recipient.firstname}님,</div>
 <br>
 <div>새 티켓 (#{ticket.title})이 "<b>#{current_user.longname}</b>"에 의해 생성되었습니다.</div>
@@ -18,7 +21,3 @@
   </blockquote>
   </div>
 <% end %>
-<br>
-<div>
-  <a href="#{config.http_type}://#{config.fqdn}/#ticket/zoom/#{ticket.id}" target="zammad_app">#{config.product_name}에서 보기</a>
-</div>
