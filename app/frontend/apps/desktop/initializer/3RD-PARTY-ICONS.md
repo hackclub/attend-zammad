@@ -104,6 +104,7 @@
 - `assets/search.svg`
 - `assets/shield-lock.svg`
 - `assets/shift.svg`
+- `assets/slack.svg`
 - `assets/sms.svg`
 - `assets/sort-alpha-down.svg`
 - `assets/speedometer2.svg`

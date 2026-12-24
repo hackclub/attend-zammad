@@ -1,0 +1,141 @@
+<div class="attend-people <% if @loading: %>is-loading<% end %>">
+<% if @error: %>
+  <div class="alert alert--danger" role="alert"><%- @T(@error) %></div>
+  <a href="#" class="js-reload"><%- @T('Try again') %></a>
+<% end %>
+<% if @loading && _.isEmpty(@people): %>
+  <div class="loading-container">
+    <div class="loading icon"></div>
+  </div>
+<% else if _.isEmpty(@people) && !@error: %>
+  <p class="text-muted"><%- @T('Attend does not know anyone from this ticket.') %></p>
+  <% if @editable: %>
+    <a href="#" class="js-add"><%- @T('Add a person by email address, Slack ID or link') %></a>
+  <% end %>
+<% end %>
+<% for person in @people: %>
+  <section class="attend-person">
+    <% if person.removable && @editable: %>
+      <button type="button" class="btn btn--text attend-person-remove js-remove" data-index="<%= person.index %>" aria-label="<%- @Ti('Remove') %>" title="<%- @Ti('Remove') %>"><%- @Icon('diagonal-cross') %></button>
+    <% end %>
+    <h3><%= person.name %></h3>
+    <% if person.preferred_name && person.preferred_name isnt person.name: %>
+      <div><%- @T('Goes by %s', person.preferred_name) %></div>
+    <% end %>
+    <div class="text-muted">
+      <%- @T(person.typeName) %><% if person.age?: %>, <%= person.age %><% end %> · <%- @T(person.reasonName) %>
+      <% if person.global_admin: %>· <%- @T('Admin') %><% end %>
+    </div>
+    <% if !_.isEmpty(person.facts): %><div class="text-muted"><%= person.facts.join(' · ') %></div><% end %>
+    <div class="attend-contact">
+      <a href="mailto:<%= person.email %>"><%= person.email %></a>
+      <% if person.email_undeliverable: %><div class="label-danger"><%- @T('Emails to this address bounce') %></div><% end %>
+      <% if person.phone: %><div><a href="tel:<%= person.phone %>"><%= person.phone %></a></div><% end %>
+    </div>
+
+    <% for event in person.events: %>
+      <div class="attend-event">
+        <a href="<%= event.url %>" target="_blank" rel="noopener"><%= event.name %></a>
+        <div class="text-muted"><%= event.dates %></div>
+      </div>
+    <% end %>
+
+    <% for registration in person.registrations: %>
+      <details class="attend-registration" data-key="<%= registration.key %>" <% if registration.open: %>open<% end %>>
+        <summary>
+          <span class="attend-registration-event"><%= registration.event.name %></span>
+          <% if registration.participant: %><div><%= registration.participant.name %><% if registration.participant.age?: %>, <%= registration.participant.age %><% end %></div><% end %>
+          <div class="<%= registration.className %>"><%= registration.status_label %></div>
+          <% if registration.dates: %><div class="text-muted"><%= registration.dates %></div><% end %>
+        </summary>
+
+        <a href="<%= registration.url %>" target="_blank" rel="noopener"><%- @T('Open in Attend') %></a>
+
+        <% if registration.participant: %>
+          <h4><%- @T('Participant') %></h4>
+          <a href="mailto:<%= registration.participant.email %>"><%= registration.participant.email %></a>
+          <% if registration.participant.email_undeliverable: %><div class="label-danger"><%- @T('Emails to this address bounce') %></div><% end %>
+          <% if registration.participant.phone: %><div><a href="tel:<%= registration.participant.phone %>"><%= registration.participant.phone %></a></div><% end %>
+        <% end %>
+
+        <% if registration.waitingOn || registration.checked_in_at: %>
+          <h4><%- @T('Progress') %></h4>
+          <% if registration.checked_in_at: %><div class="label-success"><%- @T('Checked in') %> <%- @humanTime(registration.checked_in_at) %></div><% end %>
+          <% if registration.waitingOn: %>
+            <div><%- @T('Waiting on: %s', App.i18n.translatePlain(registration.waitingOn)) %></div>
+            <ul class="attend-list">
+              <% for name in registration.missing: %><li><%- @T(name) %></li><% end %>
+            </ul>
+          <% end %>
+        <% end %>
+
+        <% if !_.isEmpty(registration.guardians): %>
+          <h4><%- @T('Guardians') %></h4>
+          <% for guardian in registration.guardians: %>
+            <div class="attend-guardian">
+              <div><%= guardian.name %><% if guardian.relationship: %> <span class="text-muted">(<%= guardian.relationship %>)</span><% end %></div>
+              <a href="mailto:<%= guardian.email %>"><%= guardian.email %></a>
+              <% if guardian.email_undeliverable: %><div class="label-danger"><%- @T('Emails to this address bounce') %></div><% end %>
+              <% if guardian.phone: %><div><a href="tel:<%= guardian.phone %>"><%= guardian.phone %></a></div><% end %>
+              <div class="text-muted">
+                <% if guardian.completed_at: %><%- @T('Finished their part') %> <%- @humanTime(guardian.completed_at) %>
+                <% else if guardian.invite_sent_at: %><%- @T('Invited') %> <%- @humanTime(guardian.invite_sent_at) %>
+                <% else: %><%- @T('Not invited yet') %><% end %>
+              </div>
+            </div>
+          <% end %>
+        <% end %>
+
+        <% if !_.isEmpty(registration.consents): %>
+          <h4><a href="<%= registration.consents_url %>" target="_blank" rel="noopener"><%- @T('Waivers and documents') %></a></h4>
+          <% for consent in registration.consents: %>
+            <div>
+              <%= consent.name %>:
+              <% if consent.status is 'signed': %><span class="label-success"><%- @T('Signed') %></span>
+              <% else if consent.pending_on: %><span class="label-warning"><%- @T('Waiting on: %s', consent.pending_on) %></span>
+              <% else: %><span class="label-warning"><%= consent.status %></span><% end %>
+            </div>
+          <% end %>
+        <% end %>
+
+        <% if registration.travel: %>
+          <h4><a href="<%= registration.travel.url %>" target="_blank" rel="noopener"><%- @T('Travel') %></a></h4>
+          <% for journey in registration.journeys: %>
+            <div class="attend-journey">
+              <div><%- @T(journey.name) %>: <%= journey.time || journey.mode %></div>
+              <div class="text-muted"><%= journey.details || journey.mode %></div>
+              <% if journey.visa_status: %><div class="text-muted"><%- @T('Visa') %>: <%= journey.visa_status.replace(/_/g, ' ') %></div><% end %>
+            </div>
+          <% end %>
+          <% if _.isEmpty(registration.journeys): %><div class="text-muted"><%- @T('Nothing entered yet') %></div><% end %>
+          <% if registration.travel.unaccompanied_minor isnt 'none': %><div><%- @T('Unaccompanied minor') %>: <%= registration.travel.unaccompanied_minor %></div><% end %>
+          <% if registration.visa_letter_status: %><div><%- @T('Visa letter') %>: <%= registration.visa_letter_status.replace(/_/g, ' ') %></div><% end %>
+        <% end %>
+
+        <% if registration.accommodation: %>
+          <h4><a href="<%= registration.accommodation.url %>" target="_blank" rel="noopener"><%- @T('Accommodation') %></a></h4>
+          <div><% if registration.accommodation.room: %><%= registration.accommodation.room %><% else: %><span class="text-muted"><%- @T('No room yet') %></span><% end %></div>
+          <% if registration.accommodation.check_in_date: %>
+            <div class="text-muted"><%- @Tdate(registration.accommodation.check_in_date) %><% if registration.accommodation.check_out_date: %> – <%- @Tdate(registration.accommodation.check_out_date) %><% end %></div>
+          <% end %>
+        <% end %>
+
+        <% if !_.isEmpty(registration.groups): %>
+          <h4><%- @T('Groups') %></h4>
+          <div><%= registration.groups.join(', ') %></div>
+        <% end %>
+
+        <h4><%- @T('On file') %></h4>
+        <div><a href="<%= registration.on_file.medical.url %>" target="_blank" rel="noopener"><%- @T('Health') %></a>: <% if registration.on_file.medical.present: %><%- @T('yes') %><% else: %><%- @T('no') %><% end %></div>
+        <div><a href="<%= registration.on_file.safeguarding.url %>" target="_blank" rel="noopener"><%- @T('Safeguarding') %></a>: <% if registration.on_file.safeguarding.present: %><%- @T('yes') %><% else: %><%- @T('no') %><% end %></div>
+      </details>
+    <% end %>
+    <% if person.type isnt 'organizer' && _.isEmpty(person.registrations): %>
+      <p class="text-muted"><%- @T('Not registered for anything.') %></p>
+    <% end %>
+    <% if person.more > 0: %>
+      <p class="text-muted"><%- @T('and %s more', person.more) %></p>
+    <% end %>
+  </section>
+<% end %>
+</div>

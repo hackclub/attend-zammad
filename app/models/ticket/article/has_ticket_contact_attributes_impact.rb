@@ -90,6 +90,7 @@ module Ticket::Article::HasTicketContactAttributesImpact
 
     ticket.create_article_type_id   = type_id
     ticket.create_article_sender_id = sender_id
+    ticket.source                   = Ticket::Source.of(self)
     true
   end
 

@@ -21,9 +21,9 @@ Overview.create_if_not_exists(
     direction: 'ASC',
   },
   view:      {
-    d:                 %w[title customer group created_at],
-    s:                 %w[title customer group created_at],
-    m:                 %w[number title customer group created_at],
+    d:                 %w[title customer source group created_at],
+    s:                 %w[title customer source group created_at],
+    m:                 %w[number title customer source group created_at],
     view_mode_default: 's',
   },
 )
@@ -48,9 +48,9 @@ Overview.create_if_not_exists(
     direction: 'ASC',
   },
   view:      {
-    d:                 %w[title customer group created_at],
-    s:                 %w[title customer group created_at],
-    m:                 %w[number title customer group created_at],
+    d:                 %w[title customer source group created_at],
+    s:                 %w[title customer source group created_at],
+    m:                 %w[number title customer source group created_at],
     view_mode_default: 's',
   },
 )
@@ -80,9 +80,9 @@ Overview.create_if_not_exists(
     direction: 'ASC',
   },
   view:      {
-    d:                 %w[title customer group created_at],
-    s:                 %w[title customer group created_at],
-    m:                 %w[number title customer group created_at],
+    d:                 %w[title customer source group created_at],
+    s:                 %w[title customer source group created_at],
+    m:                 %w[number title customer source group created_at],
     view_mode_default: 's',
   },
 )
@@ -98,9 +98,9 @@ Overview.create_if_not_exists(
     direction: 'DESC',
   },
   view:      {
-    d:                 %w[title customer group created_at updated_by updated_at],
-    s:                 %w[title customer group created_at updated_by updated_at],
-    m:                 %w[number title customer group created_at updated_by updated_at],
+    d:                 %w[title customer source group created_at updated_by updated_at],
+    s:                 %w[title customer source group created_at updated_by updated_at],
+    m:                 %w[number title customer source group created_at updated_by updated_at],
     view_mode_default: 's',
   },
 )
@@ -121,9 +121,9 @@ Overview.create_if_not_exists(
     direction: 'ASC',
   },
   view:      {
-    d:                 %w[title customer group state owner created_at],
-    s:                 %w[title customer group state owner created_at],
-    m:                 %w[number title customer group state owner created_at],
+    d:                 %w[title customer source group state owner created_at],
+    s:                 %w[title customer source group state owner created_at],
+    m:                 %w[number title customer source group state owner created_at],
     view_mode_default: 's',
   },
 )
@@ -149,9 +149,9 @@ Overview.create_if_not_exists(
     direction: 'ASC',
   },
   view:      {
-    d:                 %w[title customer group owner created_at],
-    s:                 %w[title customer group owner created_at],
-    m:                 %w[number title customer group owner created_at],
+    d:                 %w[title customer source group owner created_at],
+    s:                 %w[title customer source group owner created_at],
+    m:                 %w[number title customer source group owner created_at],
     view_mode_default: 's',
   },
 )
@@ -173,9 +173,9 @@ Overview.create_if_not_exists(
     direction: 'ASC',
   },
   view:      {
-    d:                 %w[title customer group owner escalation_at],
-    s:                 %w[title customer group owner escalation_at],
-    m:                 %w[number title customer group owner escalation_at],
+    d:                 %w[title customer source group owner escalation_at],
+    s:                 %w[title customer source group owner escalation_at],
+    m:                 %w[number title customer source group owner escalation_at],
     view_mode_default: 's',
   },
 )
@@ -201,9 +201,9 @@ Overview.create_if_not_exists(
     direction: 'DESC',
   },
   view:          {
-    d:                 %w[title customer group owner escalation_at],
-    s:                 %w[title customer group owner escalation_at],
-    m:                 %w[number title customer group owner escalation_at],
+    d:                 %w[title customer source group owner escalation_at],
+    s:                 %w[title customer source group owner escalation_at],
+    m:                 %w[number title customer source group owner escalation_at],
     view_mode_default: 's',
   },
 )

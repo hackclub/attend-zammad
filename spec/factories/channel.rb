@@ -392,6 +392,38 @@ FactoryBot.define do
       end
     end
 
+    factory :slack_channel do
+      area { 'Slack::Bot' }
+
+      options do
+        {
+          adapter:            'slack',
+          bot_token:          "xoxb-#{Faker::Alphanumeric.alphanumeric(number: 20)}",
+          user_token:,
+          signing_secret:     Faker::Crypto.unique.md5,
+          callback_url_uuid:  SecureRandom.uuid,
+          help_channel_id:,
+          help_channel_name:  'attend-org-support',
+          tickets_channel_id:,
+          team_channel_id:,
+          bot:                {
+            user_id:   'U0000BOT1',
+            name:      'attend_support',
+            team_id:   'T00000001',
+            team_name: 'Example',
+            team_url:  'https://example.slack.com/',
+          },
+        }
+      end
+
+      transient do
+        user_token         { nil }
+        help_channel_id    { 'C0000HELP1' }
+        tickets_channel_id { nil }
+        team_channel_id    { nil }
+      end
+    end
+
     factory :whatsapp_channel do
       area { 'WhatsApp::Business' }
 

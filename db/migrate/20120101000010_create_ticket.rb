@@ -80,6 +80,7 @@ class CreateTicket < ActiveRecord::Migration[4.2]
       t.column :last_owner_update_at,             :timestamp, precision: 3,   null: true
       t.column :create_article_type_id,           :integer,               null: true
       t.column :create_article_sender_id,         :integer,               null: true
+      t.column :source,                           :string,    limit: 250, null: true
       t.column :article_count,                    :integer,               null: true
       t.column :escalation_at,                    :timestamp, precision: 3,   null: true
       t.column :pending_time,                     :timestamp, precision: 3,   null: true
@@ -120,6 +121,7 @@ class CreateTicket < ActiveRecord::Migration[4.2]
     add_index :tickets, [:last_owner_update_at]
     add_index :tickets, [:create_article_type_id]
     add_index :tickets, [:create_article_sender_id]
+    add_index :tickets, [:source]
     add_index :tickets, [:created_by_id]
     add_index :tickets, [:pending_time]
     add_index :tickets, [:type]

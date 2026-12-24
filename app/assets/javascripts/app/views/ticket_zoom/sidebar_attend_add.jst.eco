@@ -1,0 +1,5 @@
+<div class="alert alert--danger hidden" role="alert"></div>
+<div class="form-group">
+  <label for="attend-query"><%- @T('Email address, Slack ID or link to a participant in Attend') %></label>
+  <input id="attend-query" type="text" name="query" class="form-control" required autocomplete="off">
+</div>

@@ -308,3 +308,12 @@ Scheduler.create_if_not_exists(
   updated_by_id: 1,
   created_by_id: 1,
 )
+Scheduler.create_if_not_exists(
+  name:          __('Resolve Slack tickets whose GitHub issue was closed.'),
+  method:        'SlackBot::GitHubIssues.resolve_closed',
+  period:        10.minutes,
+  prio:          2,
+  active:        true,
+  updated_by_id: 1,
+  created_by_id: 1,
+)

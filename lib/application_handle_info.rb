@@ -38,7 +38,7 @@ module ApplicationHandleInfo
 
   CONTEXTS_WITHOUT_CUSTOM_ATTRIBUTES = %w[
     forced_update merge
-    twitter telegram facebook form mail sms
+    twitter telegram facebook form mail sms slack
   ].freeze
 
   def self.context_without_custom_attributes?

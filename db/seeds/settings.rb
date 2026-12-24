@@ -474,7 +474,7 @@ Setting.create_if_not_exists(
       },
     ],
   },
-  state:       'Service::Image::Zammad',
+  state:       '', # Sends the email address of every new customer to Zammad's cloud, so it is off by default.
   preferences: {
     prio:        1,
     permission:  ['admin.system'],
@@ -530,7 +530,7 @@ Setting.create_if_not_exists(
       },
     ],
   },
-  state:       'Service::GeoLocation::Osm',
+  state:       '', # Sends the postal address of customers to OpenStreetMap, so it is off by default.
   preferences: {
     prio:        3,
     permission:  ['admin.system'],
@@ -5431,6 +5431,46 @@ Setting.create_if_not_exists(
   name:        'idoit_config',
   area:        'Integration::Idoit',
   description: __('Defines the i-doit config.'),
+  options:     {},
+  state:       {},
+  preferences: {
+    prio:       2,
+    permission: ['admin.integration'],
+  },
+  frontend:    false,
+)
+Setting.create_if_not_exists(
+  title:       __('Attend integration'),
+  name:        'attend_integration',
+  area:        'Integration::Switch',
+  description: __('Defines if the Attend (https://attend.hackclub.com) integration is enabled or not.'),
+  options:     {
+    form: [
+      {
+        display: '',
+        null:    true,
+        name:    'attend_integration',
+        tag:     'boolean',
+        options: {
+          true  => 'yes',
+          false => 'no',
+        },
+      },
+    ],
+  },
+  state:       false,
+  preferences: {
+    prio:           1,
+    authentication: true,
+    permission:     ['admin.integration'],
+  },
+  frontend:    true
+)
+Setting.create_if_not_exists(
+  title:       __('Attend config'),
+  name:        'attend_config',
+  area:        'Integration::Attend',
+  description: __('Defines the Attend config.'),
   options:     {},
   state:       {},
   preferences: {

@@ -1,0 +1,94 @@
+/* The sidebar of the Attend integration, next to a ticket. */
+.attend-people.is-loading .attend-person {
+  opacity: 0.5;
+}
+
+.attend-person {
+  position: relative;
+  padding-bottom: 20px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.attend-person:last-child {
+  border-bottom: none;
+}
+
+.attend-person-remove {
+  position: absolute;
+  top: 0;
+  inset-inline-end: 0;
+  padding: 4px;
+}
+
+.attend-contact,
+.attend-event,
+.attend-registration {
+  margin-top: 10px;
+}
+
+.attend-registration {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.attend-registration summary {
+  position: relative;
+  padding-inline-end: 16px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.attend-registration summary::-webkit-details-marker {
+  display: none;
+}
+
+.attend-registration summary::after {
+  position: absolute;
+  top: 5px;
+  inset-inline-end: 3px;
+  width: 7px;
+  height: 7px;
+  border: solid var(--text-muted);
+  border-width: 0 2px 2px 0;
+  content: '';
+  transform: rotate(45deg);
+}
+
+.attend-registration[open] summary {
+  margin-bottom: 10px;
+}
+
+.attend-registration[open] summary::after {
+  top: 8px;
+  transform: rotate(-135deg);
+}
+
+.attend-registration .label-success,
+.attend-registration .label-warning,
+.attend-registration .label-danger,
+.attend-registration .label-subtle {
+  display: inline-block;
+}
+
+.attend-registration-event {
+  font-weight: bold;
+}
+
+.attend-registration h4 {
+  margin: 14px 0 2px;
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.attend-guardian + .attend-guardian,
+.attend-journey + .attend-journey {
+  margin-top: 8px;
+}
+
+.attend-list {
+  margin: 0;
+  padding-inline-start: 18px;
+}

@@ -8,6 +8,7 @@
 - `assets/clock-fill.svg`
 - `assets/clock-history.svg`
 - `assets/quote.svg`
+- `assets/slack.svg`
   - Author: The Bootstrap Authors
   - License: MIT
   - URL: <https://github.com/twbs/icons>

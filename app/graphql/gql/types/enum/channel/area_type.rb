@@ -12,6 +12,7 @@ module Gql::Types::Enum
       'Google::Account',
       'Microsoft365::Account',
       'MicrosoftGraph::Account',
+      'Slack::Bot',
       'Sms::Account',
       'Sms::Notification',
       'Telegram::Bot',

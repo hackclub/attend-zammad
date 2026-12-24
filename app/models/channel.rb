@@ -27,6 +27,9 @@ class Channel < ApplicationModel
 
     # Whatsapp
     'options.access_token', 'options.app_secret',
+
+    # Slack
+    'options.bot_token', 'options.user_token', 'options.signing_secret',
   ].freeze
 
   belongs_to :group, optional: true

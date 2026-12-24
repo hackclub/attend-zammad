@@ -21,6 +21,7 @@ class Ticket < ApplicationModel
   include Ticket::ResetsPendingTimeSeconds
   include Ticket::SetsCloseTime
   include Ticket::SetsOnlineNotificationSeen
+  include Ticket::SyncsStateToSlack
   include Ticket::TouchesAssociations
   include Ticket::TriggersSubscriptions
   include Ticket::ChecksReopenAfterCertainTime
@@ -53,6 +54,7 @@ class Ticket < ApplicationModel
                                         :article_count,
                                         :create_article_type_id,
                                         :create_article_sender_id,
+                                        :source,
                                         :ai_agent_running
 
   validates :group_id, presence: true
@@ -72,6 +74,7 @@ class Ticket < ApplicationModel
   activity_stream_attributes_ignored :organization_id, # organization_id will change automatically on user update
                                      :create_article_type_id,
                                      :create_article_sender_id,
+                                     :source,
                                      :article_count,
                                      :first_response_at,
                                      :first_response_escalation_at,
@@ -101,6 +104,7 @@ class Ticket < ApplicationModel
 
   history_attributes_ignored :create_article_type_id,
                              :create_article_sender_id,
+                             :source,
                              :article_count,
                              :preferences,
                              :ai_agent_running

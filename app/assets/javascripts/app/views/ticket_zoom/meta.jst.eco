@@ -4,6 +4,7 @@
     <%- @Icon('clipboard', 'ticketNumberCopy-icon u-clickable') %>
   </span>
   - <%- @T('created') %> <%- @humanTime(@ticket.created_at) %>
+  <% if !@isCustomer && @ticket.source: %> - <%- @T('from') %> <span class="ticket-meta-highlighted"><%- @T(@ticket.source) %></span><% end %>
 
   <% if !@isCustomer: %>
     <% if @ticket.escalation_at: %> - <span class="escalation-popover" data-id="<%= @ticket.id %>"><%- @T('escalation') %> <%- @humanTime(@ticket.escalation_at, true, '', false) %><% end %></span>

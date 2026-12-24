@@ -32,6 +32,7 @@ export type ArticleTypeName =
   | 'fax'
   | 'note'
   | 'phone'
+  | 'slack message'
   | 'sms'
   | 'telegram personal message'
   | 'twitter direct message'

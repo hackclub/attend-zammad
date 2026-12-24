@@ -1394,6 +1394,7 @@ export enum EnumChannelArea {
   GoogleAccount = 'Google__Account',
   Microsoft365Account = 'Microsoft365__Account',
   MicrosoftGraphAccount = 'MicrosoftGraph__Account',
+  SlackBot = 'Slack__Bot',
   SmsAccount = 'Sms__Account',
   SmsNotification = 'Sms__Notification',
   TelegramBot = 'Telegram__Bot',

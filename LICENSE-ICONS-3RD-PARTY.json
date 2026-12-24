@@ -29,6 +29,11 @@
         "url": "",
         "license": ""
     },
+    "attend.svg": {
+        "author": "Hack Club",
+        "url": "",
+        "license": "MIT"
+    },
     "bold.svg": {
         "author": "Felix Niklas",
         "url": "",
@@ -702,6 +707,11 @@
     "signout.svg": {
         "author": "Felix Niklas",
         "url": "",
+        "license": "MIT"
+    },
+    "slack.svg": {
+        "author": "The Bootstrap Authors",
+        "url": "https://icons.getbootstrap.com/icons/slack/",
         "license": "MIT"
     },
     "small-dot.svg": {

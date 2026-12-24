@@ -11,6 +11,7 @@ class App.TicketZoomMeta extends App.ControllerObserver
     created_at: true
     updated_at: true
     escalation_at: true
+    source: true
 
   render: (ticket) =>
     @last_ticket = ticket

@@ -181,6 +181,12 @@ Permission.create_if_not_exists(
   preferences: { prio: 1290 }
 )
 Permission.create_if_not_exists(
+  name:        'admin.channel_slack',
+  label:       __('Slack'),
+  description: __('Manage Slack channel of your system.'),
+  preferences: { prio: 1292 }
+)
+Permission.create_if_not_exists(
   name:        'admin.beta_ui',
   label:       'BETA UI',
   description: __('Manage BETA UI settings of your system.'),

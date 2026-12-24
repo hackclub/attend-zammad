@@ -482,6 +482,7 @@ Zammad/DetectTranslatableString:
     - "lib/sequencer/**/*.rb"
     - "lib/import/**/*.rb"
     - "lib/tasks/**/*.rb"
+    - "lib/slack_bot/**/*.rb" # The bot answers in the language of its channel, English.
     - "lib/fill_db.rb"
 
 Zammad/ForbidTranslatableMarker:

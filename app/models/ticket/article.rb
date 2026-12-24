@@ -17,6 +17,7 @@ class Ticket::Article < ApplicationModel
   include Ticket::Article::PreserveContextAfterTransaction
   include Ticket::Article::EnqueueCommunicateEmailJob
   include Ticket::Article::EnqueueCommunicateFacebookJob
+  include Ticket::Article::EnqueueCommunicateSlackJob
   include Ticket::Article::EnqueueCommunicateSmsJob
   include Ticket::Article::EnqueueCommunicateTelegramJob
   include Ticket::Article::EnqueueCommunicateWhatsappJob

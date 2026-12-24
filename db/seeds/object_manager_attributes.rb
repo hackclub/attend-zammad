@@ -94,6 +94,32 @@ ObjectManager::Attribute.add(
 ObjectManager::Attribute.add(
   force:       true,
   object:      'Ticket',
+  name:        'source',
+  display:     __('Source'),
+  data_type:   'input',
+  data_option: {
+    type:      'text',
+    readonly:  1,
+    null:      true,
+    maxlength: 250,
+    translate: true,
+  },
+  editable:    false,
+  internal:    true,
+  active:      true,
+  screens:     {
+    create_top: {},
+    edit:       {},
+  },
+  to_create:   false,
+  to_migrate:  false,
+  to_delete:   false,
+  position:    11,
+)
+
+ObjectManager::Attribute.add(
+  force:       true,
+  object:      'Ticket',
   name:        'organization_id',
   display:     'Organization',
   data_type:   'autocompletion_ajax_customer_organization',

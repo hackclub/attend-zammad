@@ -5,6 +5,7 @@
   "fax": "printer",
   "note": "note",
   "phone": "phone",
+  "slack": "slack",
   "sms": "message",
   "telegram": "telegram",
   "twitter": "twitter",

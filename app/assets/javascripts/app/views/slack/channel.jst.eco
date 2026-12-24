@@ -1,0 +1,68 @@
+<div class="alert alert--danger hidden" role="alert"></div>
+<fieldset>
+  <h2><%- @T('App') %></h2>
+  <div class="input form-group">
+    <div class="formGroup-label">
+      <label for="bot_token"><%- @T('Bot User OAuth Token') %> <span>*</span></label>
+    </div>
+    <div class="controls">
+      <input id="bot_token" type="password" name="bot_token" value="<%= @options.bot_token %>" class="form-control" required autocomplete="off">
+      <p class="help-text"><%- @T('Under "OAuth & Permissions" in the settings of the Slack app.') %></p>
+    </div>
+  </div>
+  <div class="input form-group">
+    <div class="formGroup-label">
+      <label for="signing_secret"><%- @T('Signing Secret') %> <span>*</span></label>
+    </div>
+    <div class="controls">
+      <input id="signing_secret" type="password" name="signing_secret" value="<%= @options.signing_secret %>" class="form-control" required autocomplete="off">
+      <p class="help-text"><%- @T('Under "Basic Information" in the settings of the Slack app.') %></p>
+    </div>
+  </div>
+  <div class="input form-group">
+    <div class="formGroup-label">
+      <label for="user_token"><%- @T('User OAuth Token') %></label>
+    </div>
+    <div class="controls">
+      <input id="user_token" type="password" name="user_token" value="<%= @options.user_token %>" class="form-control" autocomplete="off">
+      <p class="help-text"><%- @T('Optional, of a workspace admin. Lets a shortcut like ?resolve disappear once it is done.') %></p>
+    </div>
+  </div>
+  <h2><%- @T('Channels') %></h2>
+  <div class="input form-group">
+    <div class="formGroup-label">
+      <label for="help_channel_id"><%- @T('Help channel ID') %> <span>*</span></label>
+    </div>
+    <div class="controls">
+      <input id="help_channel_id" type="text" name="help_channel_id" value="<%= @options.help_channel_id %>" class="form-control" placeholder="C0123456789" required autocomplete="off">
+      <p class="help-text"><%- @T('Every post in this channel becomes a ticket.') %></p>
+    </div>
+  </div>
+  <div class="input form-group">
+    <div class="formGroup-label">
+      <label for="tickets_channel_id"><%- @T('Tickets channel ID') %></label>
+    </div>
+    <div class="controls">
+      <input id="tickets_channel_id" type="text" name="tickets_channel_id" value="<%= @options.tickets_channel_id %>" class="form-control" placeholder="C0123456789" autocomplete="off">
+      <p class="help-text"><%- @T('Optional. New tickets are announced here for the team.') %></p>
+    </div>
+  </div>
+  <div class="input form-group">
+    <div class="formGroup-label">
+      <label for="team_channel_id"><%- @T('Team channel ID') %></label>
+    </div>
+    <div class="controls">
+      <input id="team_channel_id" type="text" name="team_channel_id" value="<%= @options.team_channel_id %>" class="form-control" placeholder="C0123456789" autocomplete="off">
+      <p class="help-text"><%- @T('Optional. The members of this channel can use the shortcuts, even without an account here.') %></p>
+    </div>
+  </div>
+  <h2><%- @T('Settings') %></h2>
+  <div class="input form-group">
+    <div class="formGroup-label">
+      <label for=""><%- @T('Choose the group to which messages will get added.') %> <span>*</span></label>
+    </div>
+    <div class="controls">
+      <div class="js-messagesGroup"></div>
+    </div>
+  </div>
+</fieldset>
